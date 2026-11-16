@@ -545,6 +545,7 @@ def _process_identity(pid: int) -> str | None:
                 ("ps", "-p", str(pid), "-o", "lstart="),
                 capture_output=True,
                 check=False,
+                env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
                 text=True,
                 timeout=2,
             )
@@ -955,7 +956,6 @@ class CelluloseForgeMCP:
         )
         relative_output = workspace.relative(output)
         staged_log = workspace.logs / f"{build_id}.{token[:8]}.log"
-        log_path = workspace.logs / f"{build_id}.log"
         try:
             result = self.runner(
                 self._cli_arguments(request, staging),
@@ -975,13 +975,14 @@ class CelluloseForgeMCP:
                 ),
                 encoding="utf-8",
             )
-            log = workspace.relative(log_path)
+            # Logs remain reservation-specific permanently. A stale or failed
+            # builder can therefore never overwrite the committed build's log.
+            log = workspace.relative(staged_log)
             if result.returncode != 0 or result.timed_out or find_report(staging) is None:
                 raise self._build_failure(result, workspace.relative(staged_log))
             # Read the staged report before commit, so a later overwrite cannot
             # change the successful response being assembled.
             report = load_report(staging)
-            staged_log.replace(log_path)
             self._release(
                 relative_output,
                 token,

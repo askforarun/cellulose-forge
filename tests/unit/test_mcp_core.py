@@ -1230,6 +1230,24 @@ def test_administrator_can_release_unverifiable_reservation(tmp_path: Path) -> N
     assert not output.exists()
 
 
+def test_macos_process_identity_is_locale_and_timezone_invariant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, "Mon Nov 16 17:43:21 2026\n", "")
+
+    monkeypatch.setattr(core.sys, "platform", "darwin")
+    monkeypatch.setattr(core.Path, "is_file", lambda _path: False)
+    monkeypatch.setattr(core.subprocess, "run", fake_run)
+
+    assert core._process_identity(123) == "Mon Nov 16 17:43:21 2026"
+    assert captured["env"]["LC_ALL"] == "C"
+    assert captured["env"]["TZ"] == "UTC"
+
+
 _HOLD_LOCK_SCRIPT = """
 import sys, time
 from filelock import FileLock
@@ -1316,6 +1334,7 @@ def test_registry_reads_never_see_a_partial_write(tmp_path: Path) -> None:
     writer = _server(tmp_path, FakeRunner())
     reader = CelluloseForgeMCP(ServerConfig(workspace=tmp_path / "workspace"))
     stop = threading.Event()
+    first_write = threading.Event()
     padding = "x" * 20000
 
     def write() -> None:
@@ -1324,10 +1343,12 @@ def test_registry_reads_never_see_a_partial_write(tmp_path: Path) -> None:
             builds = {f"build_{index:06x}": {"output": f"builds/{index}", "padding": padding}}
             with writer.workspace.locked():
                 writer.workspace.write_state({"builds": builds, "reservations": {}})
+            first_write.set()
             index += 1
 
     thread = threading.Thread(target=write)
     thread.start()
+    assert first_write.wait(10)
     try:
         reads = [reader.workspace.read_state() for _ in range(300)]
     finally:
