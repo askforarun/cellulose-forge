@@ -25,6 +25,7 @@ _INSTALL_HINT = 'the MCP server needs the optional extra: pip install "cellulose
 def _require_sdk() -> tuple[Any, Any, Any]:
     try:
         import anyio  # noqa: PLC0415
+        import filelock  # noqa: F401, PLC0415 - the workspace lock, also in the [mcp] extra
         import mcp_types  # noqa: PLC0415
         from mcp.server.lowlevel import Server  # noqa: PLC0415
     except ImportError as error:  # pragma: no cover - exercised without the extra

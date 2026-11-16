@@ -38,6 +38,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+  # The MCP core tests run without the MCP SDK but need its workspace lock.
+  "filelock>=3.13,<5",
   "mypy>=1.11",
   "pytest>=8.3",
   "pytest-cov>=5.0",
@@ -61,6 +63,7 @@ all-python-engines = [
   "parmed>=4.2",
 ]
 mcp = [
+  "filelock>=3.13,<5",
   "mcp>=2.3,<3",
 ]
 

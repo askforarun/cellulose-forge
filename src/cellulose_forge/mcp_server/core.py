@@ -17,10 +17,14 @@ import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+import time
+import uuid
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -29,6 +33,8 @@ from cellulose_forge import __version__
 from cellulose_forge.mcp_server import schemas
 
 CONTROL_DIRECTORY = ".cellulose_forge_mcp"
+WORKSPACE_LOCK_TIMEOUT_SECONDS = 30.0
+_STALE_RESERVATION_GRACE_SECONDS = 600.0
 DEFAULT_BUILD_ROOT = "builds"
 DIAGNOSTIC_CHARACTERS = 400
 # 58 characters of framing + 2 x (message + fix) must stay within 600 (150 tokens).
@@ -346,7 +352,15 @@ class Workspace:
         self.trash = self.control / "replaced"
         self.registry_path = self.control / "registry.json"
         self.logs.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        # Threads of one server share the thread lock; separate server processes
+        # (one per MCP client) share the workspace file lock.
+        self._thread_lock = threading.Lock()
+        # filelock ships with the [mcp] extra; import it here so that importing this
+        # module never fails, and the launcher can print the install hint instead.
+        from filelock import FileLock, Timeout  # noqa: PLC0415
+
+        self._file_lock = FileLock(self.control / "workspace.lock", thread_local=False)
+        self._lock_timeout: type[Exception] = Timeout
 
     def relative(self, path: Path) -> str:
         """Workspace-relative POSIX path for results."""
@@ -381,10 +395,10 @@ class Workspace:
             raise ToolError("refused", "output must not be inside the server control directory")
         return resolved
 
-    def load_registry(self) -> dict[str, dict[str, Any]]:
-        """Read the build-ID registry (empty when absent)."""
+    def read_state(self) -> dict[str, dict[str, dict[str, Any]]]:
+        """Read committed builds and in-progress reservations (empty when absent)."""
         if not self.registry_path.is_file():
-            return {}
+            return {"builds": {}, "reservations": {}}
         try:
             data = json.loads(self.registry_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
@@ -393,19 +407,45 @@ class Workspace:
                 "the MCP build registry is unreadable",
                 "inspect .cellulose_forge_mcp/registry.json",
             ) from error
-        builds = data.get("builds", {}) if isinstance(data, dict) else {}
-        return builds if isinstance(builds, dict) else {}
+        data = data if isinstance(data, dict) else {}
+        state: dict[str, dict[str, dict[str, Any]]] = {}
+        for key in ("builds", "reservations"):
+            value = data.get(key, {})
+            state[key] = value if isinstance(value, dict) else {}
+        return state
 
-    def save_registry(self, builds: Mapping[str, Mapping[str, Any]]) -> None:
-        """Write the registry atomically with deterministic ordering."""
-        payload = {"schema_version": 1, "builds": dict(sorted(builds.items()))}
+    def load_registry(self) -> dict[str, dict[str, Any]]:
+        """Committed builds only."""
+        return self.read_state()["builds"]
+
+    def write_state(self, state: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> None:
+        """Write the registry atomically with deterministic ordering (caller holds the lock)."""
+        payload = {
+            "schema_version": 1,
+            "builds": dict(sorted(state["builds"].items())),
+            "reservations": dict(sorted(state["reservations"].items())),
+        }
         temporary = self.registry_path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         temporary.replace(self.registry_path)
 
-    def lock(self) -> threading.Lock:
-        """Serialize registry updates and output replacement."""
-        return self._lock
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """Exclusive access to the registry across threads and server processes.
+
+        Held only for short registry transactions, never for a whole build.
+        """
+        with self._thread_lock:
+            try:
+                self._file_lock.acquire(timeout=WORKSPACE_LOCK_TIMEOUT_SECONDS)
+            except self._lock_timeout as error:
+                raise ToolError(
+                    "refused", "the MCP workspace is locked by another server", "retry shortly"
+                ) from error
+            try:
+                yield
+            finally:
+                self._file_lock.release()
 
 
 def _normalized_request(arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -421,6 +461,14 @@ def _normalized_request(arguments: Mapping[str, Any]) -> dict[str, Any]:
     if not request.get("engines"):
         request["engines"] = [] if request["force_field"] == "none" else ["gromacs"]
     return dict(sorted(request.items()))
+
+
+def _owner(builds: Mapping[str, Mapping[str, Any]], relative_output: str) -> str | None:
+    """The registered build that occupies an output directory, if any."""
+    return next(
+        (key for key, entry in sorted(builds.items()) if entry.get("output") == relative_output),
+        None,
+    )
 
 
 def _digest(request: Mapping[str, Any], output: str | None) -> str:
@@ -645,6 +693,15 @@ class CelluloseForgeMCP:
 
     # -- build --------------------------------------------------------------
 
+    def _check_server_configuration(self, request: Mapping[str, Any]) -> None:
+        """Refuse requests that need launch-time configuration the server lacks."""
+        if "namd" in request.get("engines", []) and self.config.charmm_parameter_file is None:
+            raise ToolError(
+                "refused",
+                "NAMD output needs the canonical CHARMM carbohydrate parameter file",
+                "restart the MCP server with --charmm-parameter-file",
+            )
+
     def _cli_arguments(self, request: Mapping[str, Any], output: Path) -> list[str]:
         arguments: list[str] = []
         for key, value in request.items():
@@ -660,13 +717,7 @@ class CelluloseForgeMCP:
         engines = request.get("engines", [])
         force_field = request.get("force_field")
         config = self.config
-        if "namd" in engines:
-            if config.charmm_parameter_file is None:
-                raise ToolError(
-                    "refused",
-                    "NAMD output needs the canonical CHARMM carbohydrate parameter file",
-                    "restart the MCP server with --charmm-parameter-file",
-                )
+        if "namd" in engines and config.charmm_parameter_file is not None:
             arguments.extend(("--charmm-parameter-file", str(config.charmm_parameter_file)))
         if force_field == "charmm36" and config.charmm_force_field_directory is not None:
             arguments.extend(
@@ -682,24 +733,68 @@ class CelluloseForgeMCP:
         arguments.extend(("--output", str(target)))
         return arguments
 
-    def build(self, arguments: dict[str, Any]) -> ToolResponse:  # noqa: PLR0912, PLR0915
-        """Run one validated build and return a compact summary."""
-        detail = arguments.get("detail", "summary")
-        overwrite = bool(arguments.get("overwrite", False))
-        request = _normalized_request(arguments)
-        requested_output = arguments.get("output")
+    def _reservation_alive(self, reservation: Mapping[str, Any]) -> bool:
+        """Whether the server process that reserved an output may still be building."""
+        pid = reservation.get("pid")
+        same_host = reservation.get("host") == socket.gethostname()
+        if same_host and isinstance(pid, int) and sys.platform != "win32":
+            if pid == os.getpid():
+                return True
+            try:
+                os.kill(pid, 0)  # signal 0 probes existence; never sent on Windows
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                return True
+            return True
+        started = reservation.get("started")
+        limit = self.config.build_timeout_seconds + _STALE_RESERVATION_GRACE_SECONDS
+        return isinstance(started, int | float) and time.time() - started < limit
+
+    def _rollback(self, relative_output: str, replaced: str | None) -> None:
+        """Remove a partial output and restore the build it was replacing (lock held)."""
+        output = self.workspace.root / relative_output
+        if output.is_dir() and not output.is_symlink():
+            shutil.rmtree(output)
+        if replaced is not None:
+            previous = self.workspace.root / replaced
+            if previous.is_dir():
+                previous.rename(output)
+
+    def _recover_stale_reservations(self, state: dict[str, dict[str, dict[str, Any]]]) -> None:
+        """Undo and persist reservations left by a server that died mid-build (lock held)."""
+        stale = [
+            relative_output
+            for relative_output, reservation in sorted(state["reservations"].items())
+            if not self._reservation_alive(reservation)
+        ]
+        for relative_output in stale:
+            reservation = state["reservations"].pop(relative_output)
+            self._rollback(relative_output, reservation.get("replaced"))
+        if stale:
+            self.workspace.write_state(state)
+
+    def _reserve(
+        self, request: Mapping[str, Any], requested_output: str | None, *, overwrite: bool
+    ) -> tuple[str, Path, str | None]:
+        """Claim an output directory for one build (short critical section)."""
         workspace = self.workspace
-        with workspace.lock():
-            registry = workspace.load_registry()
-            build_id = allocate_build_id(request, requested_output, registry)
+        with workspace.locked():
+            state = workspace.read_state()
+            self._recover_stale_reservations(state)
+            builds, reservations = state["builds"], state["reservations"]
+            build_id = allocate_build_id(request, requested_output, builds)
             output = workspace.resolve_output(
                 f"{DEFAULT_BUILD_ROOT}/{build_id}" if requested_output is None else requested_output
             )
             relative_output = workspace.relative(output)
-            owner = next(
-                (key for key, entry in registry.items() if entry.get("output") == relative_output),
-                None,
-            )
+            if relative_output in reservations:
+                raise ToolError(
+                    "refused",
+                    f"output {relative_output} is being built by another request",
+                    "wait, then use check_build",
+                )
+            owner = _owner(builds, relative_output)
             if output.exists() or output.is_symlink():
                 if owner is None:
                     raise ToolError(
@@ -713,58 +808,91 @@ class CelluloseForgeMCP:
                         f"output {relative_output} already holds {owner}",
                         "use check_build, or pass overwrite=true",
                     )
-            cli_arguments = self._cli_arguments(request, output)
-            replaced: Path | None = None
+            replaced: str | None = None
             if output.exists():
                 workspace.trash.mkdir(parents=True, exist_ok=True)
-                replaced = workspace.trash / f"{owner}_{os.getpid()}"
-                if replaced.exists():
-                    shutil.rmtree(replaced)
-                output.rename(replaced)
-            log_path = workspace.logs / f"{build_id}.log"
-            try:
-                result = self.runner(
-                    cli_arguments, workspace.root, self.config.build_timeout_seconds
-                )
-            except Exception:
-                if output.exists():
-                    shutil.rmtree(output)
-                if replaced is not None:
-                    replaced.rename(output)
-                raise
-            log_path.write_text(
-                "\n".join(
-                    (
-                        f"exit status: {result.returncode}"
-                        + (" (timed out)" if result.timed_out else ""),
-                        "--- stdout ---",
-                        result.stdout,
-                        "--- stderr ---",
-                        result.stderr,
-                    )
-                ),
-                encoding="utf-8",
+                target = workspace.trash / f"{owner}_{uuid.uuid4().hex[:8]}"
+                output.rename(target)
+                replaced = workspace.relative(target)
+            reservations[relative_output] = {
+                "build_id": build_id,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "replaced": replaced,
+                "started": time.time(),
+            }
+            workspace.write_state(state)
+        return build_id, output, replaced
+
+    def _release(self, relative_output: str, entry: Mapping[str, Any] | None) -> None:
+        """Commit a finished build, or roll back a failed one, and drop its reservation."""
+        workspace = self.workspace
+        with workspace.locked():
+            state = workspace.read_state()
+            reservation = state["reservations"].pop(relative_output, {})
+            replaced = reservation.get("replaced")
+            if entry is None:
+                self._rollback(relative_output, replaced)
+            else:
+                if replaced is not None and (workspace.root / replaced).is_dir():
+                    shutil.rmtree(workspace.root / replaced)
+                owner = _owner(state["builds"], relative_output)
+                if owner is not None:
+                    del state["builds"][owner]
+                state["builds"][str(entry["build_id"])] = {
+                    key: value for key, value in entry.items() if key != "build_id"
+                }
+            workspace.write_state(state)
+
+    def build(self, arguments: dict[str, Any]) -> ToolResponse:
+        """Run one validated build and return a compact summary."""
+        detail = arguments.get("detail", "summary")
+        overwrite = bool(arguments.get("overwrite", False))
+        request = _normalized_request(arguments)
+        requested_output = arguments.get("output")
+        workspace = self.workspace
+        self._check_server_configuration(request)
+        build_id, output, _replaced = self._reserve(request, requested_output, overwrite=overwrite)
+        relative_output = workspace.relative(output)
+        log_path = workspace.logs / f"{build_id}.log"
+        try:
+            result = self.runner(
+                self._cli_arguments(request, output),
+                workspace.root,
+                self.config.build_timeout_seconds,
             )
-            log = workspace.relative(log_path)
-            if result.returncode != 0 or result.timed_out or find_report(output) is None:
-                if output.exists():
-                    shutil.rmtree(output)
-                if replaced is not None:
-                    replaced.rename(output)
-                raise self._build_failure(result, log)
-            if replaced is not None:
-                shutil.rmtree(replaced)
-            if owner is not None and owner != build_id:
-                registry.pop(owner, None)
-            registry[build_id] = {
+        except BaseException:
+            self._release(relative_output, None)
+            raise
+        log_path.write_text(
+            "\n".join(
+                (
+                    f"exit status: {result.returncode}"
+                    + (" (timed out)" if result.timed_out else ""),
+                    "--- stdout ---",
+                    result.stdout,
+                    "--- stderr ---",
+                    result.stderr,
+                )
+            ),
+            encoding="utf-8",
+        )
+        log = workspace.relative(log_path)
+        if result.returncode != 0 or result.timed_out or find_report(output) is None:
+            self._release(relative_output, None)
+            raise self._build_failure(result, log)
+        self._release(
+            relative_output,
+            {
+                "build_id": build_id,
                 "cellulose_forge_version": __version__,
                 "digest": _digest(request, requested_output),
                 "log": log,
                 "output": relative_output,
                 "request": request,
-            }
-            workspace.save_registry(registry)
-            stderr = result.stderr
+            },
+        )
+        stderr = result.stderr
         report = load_report(output)
         summary = self._build_summary(
             build_id, output, report, request=request, stderr=stderr, log=log, detail=detail
@@ -899,6 +1027,11 @@ class CelluloseForgeMCP:
                 ]
                 if periodic_only:
                     row["periodic_only"] = periodic_only
+                finite_only = [
+                    engine for engine in engines if engine in capability.finite_only_engines
+                ]
+                if finite_only:
+                    row["finite_only_engines"] = finite_only
                 rows.append(row)
         polymers = sorted({row["polymer"] for row in rows}, key=list(POLYMER_PROFILES).index)
         structured = {
@@ -911,10 +1044,22 @@ class CelluloseForgeMCP:
     # -- check_build --------------------------------------------------------
 
     def _lookup(self, build_id: str) -> tuple[dict[str, Any], Path]:
-        entry = self.workspace.load_registry().get(build_id)
+        state = self.workspace.read_state()
+        entry = state["builds"].get(build_id)
         if entry is None:
             raise ToolError("refused", f"unknown build_id {build_id}", "run build first")
-        output = self.workspace.resolve_output(str(entry.get("output", "")))
+        relative_output = str(entry.get("output", ""))
+        if relative_output in state["reservations"]:
+            with self.workspace.locked():
+                state = self.workspace.read_state()
+                self._recover_stale_reservations(state)
+        if relative_output in state["reservations"]:
+            raise ToolError(
+                "refused",
+                f"{build_id} is being rebuilt",
+                "wait, then call check_build again",
+            )
+        output = self.workspace.resolve_output(relative_output)
         return entry, output
 
     def check_build(self, arguments: dict[str, Any]) -> ToolResponse:

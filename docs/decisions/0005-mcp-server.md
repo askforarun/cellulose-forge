@@ -85,6 +85,35 @@ directory always gets the same ID. A collision with a different registered
 request lengthens the digest. The registry is
 `.cellulose_forge_mcp/registry.json` inside the workspace, written atomically.
 
+### Shared workspaces
+
+Separate MCP clients usually launch separate server processes, so a workspace
+may be shared. Registry transactions take a thread lock and a cross-process
+file lock (`filelock`, part of the `[mcp]` extra) on
+`.cellulose_forge_mcp/workspace.lock`. The lock is held only for short
+transactions, never for a whole build:
+
+1. **Reserve** (locked): resolve the output, refuse it if it is already
+   reserved or occupied, move a build being overwritten aside, and record a
+   reservation (build ID, host, process ID, start time).
+2. **Build** (unlocked): run the CLI.
+3. **Commit or roll back** (locked): register the build, or remove the partial
+   output and restore the previous build, then drop the reservation.
+
+A concurrent request for a reserved output is refused with a one-line
+message. A reservation whose process no longer exists on the same host, or
+which is older than the build timeout plus ten minutes, is treated as stale:
+its partial output is removed and any replaced build restored. If the lock
+cannot be obtained within 30 s, the request is refused rather than queued.
+
+### Engine constraints in capability rows
+
+`ForceFieldCapability.finite_only_engines` in the central capability profile
+declares engines whose output exists only for finite chains (currently Amber
+for cellulose and chitin GLYCAM). `list_capabilities` reports it as
+`finite_only_engines`; a test checks that the CLI refuses each declared
+engine for periodic chains, so the declaration cannot drift from the builder.
+
 ### Errors
 
 - CLI refusals (`parser.error`, exit 2) are passed through as one line,

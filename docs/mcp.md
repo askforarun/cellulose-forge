@@ -80,7 +80,7 @@ Claude Desktop, Cursor and other clients that use an `mcpServers` file:
 | Tool | Arguments | Returns |
 |---|---|---|
 | `build` | the CLI build options in one schema, plus `output`, `overwrite`, `detail` | status, `build_id`, output directory, identity, atom count, box, engines, warnings, artifact names |
-| `list_capabilities` | `polymer`, `shape`, `force_field`, `engine`, or `all` | matching capability rows and allomorph names |
+| `list_capabilities` | `polymer`, `shape`, `force_field`, `engine`, or `all` | matching capability rows (with `periodic_only` shapes and `finite_only_engines` where they apply) and allomorph names |
 | `check_build` | `build_id`, `detail` | `ok`, or the list of problems |
 | `doctor` | `engine`, `force_field`, `detail` | `ok` with the number of checks, or only the missing components with fixes |
 | `explain_provenance` | `build_id`, `topic` (`crystal_source`, `force_field`, `engine`, `restraints`, `software`), `detail` | that topic only |
@@ -173,6 +173,12 @@ Errors:
 - Build IDs (`build_` plus six hexadecimal digits) are derived from the
   normalized request and output directory, so they are stable; the mapping is
   stored in `.cellulose_forge_mcp/registry.json`.
+- Several server processes (for example, two MCP clients) can share one
+  workspace. Registry updates take a cross-process file lock, held only
+  briefly; each build first reserves its output, so a second request for the
+  same output is refused ("being built by another request") instead of
+  interleaving. A server that dies mid-build leaves a reservation that the
+  next request recovers, restoring any build it was replacing.
 - Results contain workspace-relative paths only. Local absolute paths inside
   build reports and messages are redacted to `<local>/name`.
 - Tool parameters cannot set executables, interpreters, parameter files,

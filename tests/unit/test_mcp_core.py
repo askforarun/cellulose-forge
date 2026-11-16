@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import socket
+import subprocess
+import sys
+import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -21,6 +26,9 @@ from cellulose_forge.mcp_server.core import (
 )
 from cellulose_forge.mcp_server.server import config_from_arguments, tool_definitions
 from cellulose_forge.polymer_profiles import POLYMER_PROFILES
+
+# The workspace lock belongs to the [mcp] extra (and the dev extra).
+FileLock = pytest.importorskip("filelock").FileLock
 
 FIXTURES = Path(__file__).parents[1] / "data" / "mcp"
 BUDGETS = {
@@ -911,3 +919,238 @@ def test_session_responses_are_deterministic(tmp_path: Path) -> None:
     assert [json.dumps(entry[3].structured) + entry[3].text for entry in first] == [
         json.dumps(entry[3].structured) + entry[3].text for entry in second
     ]
+
+
+# ---------------------------------------------------------------------------
+# Engine constraints in capability rows
+# ---------------------------------------------------------------------------
+
+
+def test_amber_rows_state_that_amber_output_is_finite_only(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner())
+
+    amber = server.call("list_capabilities", {"engine": "amber"})
+    charmm = server.call("list_capabilities", {"force_field": "charmm36"})
+
+    assert [
+        (row["polymer"], row["force_field"], row.get("finite_only_engines"))
+        for row in amber.structured["rows"]
+    ] == [("cellulose", "glycam", ["amber"]), ("chitin", "glycam", ["amber"])]
+    assert all("finite_only_engines" not in row for row in charmm.structured["rows"])
+    _within(amber, "list_capabilities")
+
+
+# ---------------------------------------------------------------------------
+# Shared workspaces: several server instances and processes
+# ---------------------------------------------------------------------------
+
+
+class SlowRunner(FakeRunner):
+    """A fake build that takes long enough for other servers to interleave."""
+
+    def __init__(self, fixture: str, delay: float = 0.3) -> None:
+        super().__init__(fixture)
+        self.delay = delay
+
+    def __call__(self, arguments: Sequence[str], workspace: Path, timeout: float) -> RunResult:
+        time.sleep(self.delay)
+        return super().__call__(arguments, workspace, timeout)
+
+
+def _opls_request(cells: int, output: str) -> dict[str, Any]:
+    return {
+        "allomorph": "I-beta",
+        "shape": "bulk",
+        "cells": [cells, 3, 3],
+        "force_field": "opls-aa",
+        "output": output,
+    }
+
+
+def test_two_servers_sharing_a_workspace_do_not_lose_registry_updates(tmp_path: Path) -> None:
+    config = ServerConfig(workspace=tmp_path / "shared")
+    first = CelluloseForgeMCP(config, runner=SlowRunner("opls_gromacs"))
+    second = CelluloseForgeMCP(config, runner=SlowRunner("opls_gromacs"))
+    results: dict[str, ToolResponse] = {}
+
+    def run(name: str, server: CelluloseForgeMCP, request: dict[str, Any]) -> None:
+        results[name] = server.call("build", request)
+
+    threads = [
+        threading.Thread(
+            target=run, args=(f"{name}{index}", server, _opls_request(3 + index, f"{name}/{index}"))
+        )
+        for index in range(3)
+        for name, server in (("a", first), ("b", second))
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert all(not response.is_error for response in results.values()), results
+    registry = first.workspace.load_registry()
+    assert len(registry) == 6
+    assert sorted(entry["output"] for entry in registry.values()) == [
+        "a/0",
+        "a/1",
+        "a/2",
+        "b/0",
+        "b/1",
+        "b/2",
+    ]
+    assert first.workspace.read_state()["reservations"] == {}
+    for response in results.values():
+        build_id = response.structured["build_id"]
+        assert second.call("check_build", {"build_id": build_id}).structured["status"] == "ok"
+
+
+def test_concurrent_builds_into_one_output_are_refused_not_interleaved(tmp_path: Path) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    class BlockingRunner(FakeRunner):
+        def __call__(self, arguments: Sequence[str], workspace: Path, timeout: float) -> RunResult:
+            started.set()
+            release.wait(10)
+            return super().__call__(arguments, workspace, timeout)
+
+    config = ServerConfig(workspace=tmp_path / "shared")
+    first = CelluloseForgeMCP(config, runner=BlockingRunner("opls_gromacs"))
+    second = CelluloseForgeMCP(config, runner=FakeRunner("opls_gromacs"))
+    request = _opls_request(3, "same")
+    outcome: dict[str, ToolResponse] = {}
+    thread = threading.Thread(
+        target=lambda: outcome.setdefault("first", first.call("build", request))
+    )
+    thread.start()
+    assert started.wait(10)
+
+    contended = second.call("build", {**request, "overwrite": True})
+    in_progress_id = first.workspace.read_state()["reservations"]["same"]["build_id"]
+    release.set()
+    thread.join()
+
+    assert contended.structured == {
+        "status": "refused",
+        "message": "output same is being built by another request",
+        "fix": "wait, then use check_build",
+    }
+    assert outcome["first"].structured["build_id"] == in_progress_id
+    assert second.call("check_build", {"build_id": in_progress_id}).structured["status"] == "ok"
+
+
+_PROCESS_SCRIPT = """
+import json, sys
+from pathlib import Path
+from cellulose_forge.mcp_server.core import CelluloseForgeMCP, ServerConfig
+
+workspace, tag = Path(sys.argv[1]), sys.argv[2]
+server = CelluloseForgeMCP(ServerConfig(workspace=workspace))
+results = []
+for index, cells in enumerate(((1, 1, 2), (1, 2, 1), (2, 1, 1))):
+    request = {"allomorph": "I-beta", "shape": "bulk", "cells": list(cells),
+               "output": f"{tag}/run{index}"}
+    results.append(server.call("build", request).structured)
+shared = {"allomorph": "I-beta", "shape": "bulk", "cells": [2, 2, 1], "output": "shared"}
+results.append(server.call("build", shared).structured)
+print(json.dumps(results))
+"""
+
+
+def test_two_server_processes_share_one_workspace_with_the_real_cli(tmp_path: Path) -> None:
+    workspace = tmp_path / "shared"
+    script = tmp_path / "server_process.py"
+    script.write_text(_PROCESS_SCRIPT, encoding="utf-8")
+    processes = [
+        subprocess.Popen(
+            [sys.executable, str(script), str(workspace), tag],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for tag in ("alpha", "beta")
+    ]
+    outputs = [process.communicate(timeout=300) for process in processes]
+
+    assert [process.returncode for process in processes] == [0, 0], outputs
+    results = [json.loads(stdout) for stdout, _stderr in outputs]
+    for per_process in results:
+        assert [item["status"] for item in per_process[:3]] == ["ok", "ok", "ok"]
+    shared = [per_process[3] for per_process in results]
+    assert sorted(item["status"] for item in shared) == ["ok", "refused"]
+    refusal = next(item for item in shared if item["status"] == "refused")
+    assert refusal["message"] in {
+        "output shared is being built by another request",
+        f"output shared already holds {next(i for i in shared if i['status'] == 'ok')['build_id']}",
+    }
+    server = CelluloseForgeMCP(ServerConfig(workspace=workspace))
+    state = server.workspace.read_state()
+    assert state["reservations"] == {}
+    assert sorted(entry["output"] for entry in state["builds"].values()) == [
+        "alpha/run0",
+        "alpha/run1",
+        "alpha/run2",
+        "beta/run0",
+        "beta/run1",
+        "beta/run2",
+        "shared",
+    ]
+    for build_id in state["builds"]:
+        assert server.call("check_build", {"build_id": build_id}).structured["status"] == "ok"
+
+
+def _dead_pid() -> int:
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process probing is POSIX-only")
+def test_stale_reservation_from_a_dead_server_is_recovered(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    request = _opls_request(3, "run")
+    built = server.call("build", request)
+    build_id = built.structured["build_id"]
+    workspace = server.workspace
+    # Simulate a server that died while overwriting "run".
+    trash = workspace.trash / f"{build_id}_crashed"
+    workspace.trash.mkdir(parents=True, exist_ok=True)
+    (workspace.root / "run").rename(trash)
+    (workspace.root / "run").mkdir()
+    (workspace.root / "run" / "partial.txt").write_text("half-written", encoding="utf-8")
+    state = workspace.read_state()
+    state["reservations"]["run"] = {
+        "build_id": build_id,
+        "host": socket.gethostname(),
+        "pid": _dead_pid(),
+        "replaced": workspace.relative(trash),
+        "started": time.time(),
+    }
+    with workspace.locked():
+        workspace.write_state(state)
+
+    checked = server.call("check_build", {"build_id": build_id})
+    again = server.call("build", request)
+
+    assert checked.structured == {"status": "ok", "build_id": build_id}
+    assert not (workspace.root / "run" / "partial.txt").exists()
+    assert workspace.read_state()["reservations"] == {}
+    assert again.structured["message"] == f"output run already holds {build_id}"
+
+
+def test_a_held_workspace_lock_gives_a_short_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    monkeypatch.setattr(core, "WORKSPACE_LOCK_TIMEOUT_SECONDS", 0.1)
+    other = FileLock(server.workspace.control / "workspace.lock")
+
+    with other:
+        response = server.call("build", _opls_request(3, "run"))
+
+    assert response.structured == {
+        "status": "refused",
+        "message": "the MCP workspace is locked by another server",
+        "fix": "retry shortly",
+    }
+    _within(response, "error")

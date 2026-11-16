@@ -11,8 +11,11 @@ All notable changes to CelluloseForge are documented in this file.
   `list_capabilities`, `check_build`, `doctor` and `explain_provenance` over
   stdio. It wraps the existing validated CLI builders without changing any
   scientific behaviour, confines outputs to a configured workspace, returns
-  compact structured summaries with stable build IDs, and is covered by CI
-  token budgets.
+  compact structured summaries with stable build IDs, is safe for several
+  server processes sharing one workspace, and is covered by CI token budgets.
+- The capability profile now declares engines whose output is finite-chain
+  only (`finite_only_engines`; Amber for GLYCAM cellulose and chitin), so
+  capability queries state the constraint the builder already enforces.
 
 - Selective heavy-atom chain and layer restraints for CHARMM36/NAMD and for
   GLYCAM06j-1 or CHARMM36 LAMMPS output. Both backends preserve deterministic
