@@ -1,0 +1,67 @@
+{
+ "allomorph": "I-beta",
+ "atom_count": 2268,
+ "chain_boundary": "periodic",
+ "chain_count": 18,
+ "charge_method": {
+  "charge_sha256": "49ba6b295ac83e4fbe02ac6657bb01f149b149a750050f4ba63a6eed4812b53c",
+  "method": "openff-gnn-am1bcc-1.0.0.pt",
+  "net_charge_e": -1.4432899320127035e-15,
+  "openff_nagl": "0.6.1",
+  "openff_nagl_models": "2026.9.0",
+  "openff_toolkit": "0.19.0",
+  "periodic_equivalent_atom_charges": true,
+  "polymer": "cellulose"
+ },
+ "crystallographic_source": {
+  "citation": "Nishiyama, Y.; Langan, P.; Chanzy, H. J. Am. Chem. Soc. 2002, 124, 9074-9082.",
+  "definition": "I-beta",
+  "doi": "10.1021/ja0257319"
+ },
+ "degree_polymerization": 6,
+ "dispersion_correction": true,
+ "engines": [
+  "gromacs"
+ ],
+ "experimental": true,
+ "force_field": {
+  "file": "openff-2.3.0.offxml",
+  "version": "2.3.0"
+ },
+ "outputs": {
+  "dispersion_correction": true,
+  "gromacs_coordinates": "structure.gro",
+  "gromacs_minimization_input": "minim.mdp",
+  "gromacs_nvt_input": "nvt.mdp",
+  "gromacs_topology": "system.top",
+  "openmm_written": false,
+  "periodic_forces": [
+   "CustomBondForce",
+   "HarmonicAngleForce",
+   "HarmonicBondForce",
+   "NonbondedForce exceptions",
+   "PeriodicTorsionForce"
+  ],
+  "validation_platform": "Reference"
+ },
+ "polymer": "cellulose",
+ "residue_name": "BGC",
+ "shape": "bulk",
+ "software": "CelluloseForge",
+ "stereochemistry": {
+  "centres_checked": 540,
+  "declared_labels": {
+   "chains_examined": 18,
+   "distinct_chain_types_checked": 1,
+   "failures": [],
+   "labelled_centres_per_chain": 30,
+   "method": "RDKit CIP neighbour priorities from a short reference chain; handedness from minimum-image bond vectors of every centre",
+   "passed": true
+  },
+  "failures": [],
+  "passed": true,
+  "reference": "independent beta-D-glucopyranose signed parity"
+ },
+ "validation_scope": "model construction validated; force-field accuracy for the selected polymer not assessed",
+ "version": "1.3.0"
+}

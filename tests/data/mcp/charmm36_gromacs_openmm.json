@@ -1,0 +1,114 @@
+{
+ "allomorph": "I-beta",
+ "cellulose_forge_version": "1.3.0",
+ "chain_boundary": "periodic",
+ "chain_count": 18,
+ "charmm36_release": "charmm36-feb2026_cgenff-5.0.ff",
+ "chirality_validation": {
+  "configuration": "D-cellulose",
+  "expected_signed_volume_sign": "negative",
+  "minimum_absolute_signed_volume_angstrom3": 1.48972289143109,
+  "residue_count": 108,
+  "status": "passed",
+  "stereocentre": "C1",
+  "substituent_order": [
+   "O5",
+   "C2",
+   "H1"
+  ]
+ },
+ "crystallographic_atom_count": 2268,
+ "degree_polymerization": 6,
+ "force_field": "CHARMM36",
+ "force_field_atom_count": 2268,
+ "generated_chain_charge": -8.326672684688674e-16,
+ "geometry_annotations": [
+  "chain_axis=c",
+  "chain_directions=origin:+c,center:+c"
+ ],
+ "interaction_counts_per_chain": {
+  "angles": 246,
+  "bonds": 132,
+  "dihedrals": 396,
+  "pairs": 378
+ },
+ "md_engines": [
+  "gromacs",
+  "openmm"
+ ],
+ "openmm_validation": {
+  "chain_axis": "z",
+  "constraint_count": 1080,
+  "diagnostic_energy_note": "build-time diagnostic energies computed in full precision and recorded to 1e-6 kJ/mol; they are not equilibrium or force-field-accuracy results",
+  "diagnostic_energy_precision_kj_mol": 1e-06,
+  "dispersion_correction": false,
+  "forces": [
+   "NonbondedForce",
+   "HarmonicBondForce",
+   "HarmonicAngleForce",
+   "PeriodicTorsionForce",
+   "CMMotionRemover"
+  ],
+  "harmonic_bond_count": 4104,
+  "initial_energies_kj_mol": {
+   "CMMotionRemover": 0.0,
+   "HarmonicAngleForce": 2077.84464,
+   "HarmonicBondForce": 20854.932753,
+   "NonbondedForce": 21609.65541,
+   "NonbondedForce exceptions (1-4)": 64808.434533,
+   "PeriodicTorsionForce": 15104.014265
+  },
+  "initial_potential_energy_kj_mol": 59646.447069,
+  "maximum_bond_length_deviation_nm": 0.023684825016869526,
+  "minimization_iterations_requested": 10,
+  "minimized_potential_energy_kj_mol": 38532.418483,
+  "nonbonded_cutoff_nm": 1.0,
+  "openmm_version": "8.6.1",
+  "particle_count": 2268,
+  "periodic_chains": true,
+  "periodic_forces": [
+   "NonbondedForce exceptions",
+   "HarmonicBondForce",
+   "HarmonicAngleForce",
+   "PeriodicTorsionForce"
+  ],
+  "position_restraint_atom_count": 0,
+  "position_restraint_parameter": null,
+  "python_executable": "/home/researcher/miniconda3/envs/cellulose-forge-openff/bin/python",
+  "serialized_constraints": "HBonds",
+  "serialized_ewald_error_tolerance": 0.0005,
+  "status": "passed",
+  "validation_constraints": "none",
+  "validation_ewald_error_tolerance": 1e-05,
+  "validation_platform": "Reference"
+ },
+ "outputs": {
+  "coordinates": "structure.pdb",
+  "gromacs_coordinates": "structure.gro",
+  "gromacs_force_field": "charmm36.ff",
+  "gromacs_minimization_input": "minim.mdp",
+  "gromacs_molecule_topology": "cellulose_charmm36.itp",
+  "gromacs_nvt_input": "nvt.mdp",
+  "gromacs_topology": "system.top",
+  "openmm_runner": "run_openmm.py",
+  "openmm_state": "state.xml",
+  "openmm_system": "system.xml",
+  "openmm_topology": "topology.cif"
+ },
+ "periodic_glycosidic_bond_validation": {
+  "mapped_geometry": {
+   "bond_count": 108,
+   "maximum_distance_angstrom": 1.428976320843133
+  },
+  "written_topology": {
+   "bond_count": 108,
+   "maximum_distance_angstrom": 1.428976320843133,
+   "molecule_count": 18,
+   "molecule_type_count": 1
+  }
+ },
+ "reference_force_field": "/home/researcher/.local/share/cellulose-forge/forcefields/charmm36-feb2026_cgenff-5.0.ff",
+ "shape": "bulk",
+ "status": "supported",
+ "topology_source": "native BGLC residue with periodic 14bb linkage"
+}

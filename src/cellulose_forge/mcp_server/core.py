@@ -31,6 +31,9 @@ from cellulose_forge.mcp_server import schemas
 CONTROL_DIRECTORY = ".cellulose_forge_mcp"
 DEFAULT_BUILD_ROOT = "builds"
 DIAGNOSTIC_CHARACTERS = 400
+# 58 characters of framing + 2 x (message + fix) must stay within 600 (150 tokens).
+ERROR_MESSAGE_AND_FIX_CHARACTERS = 268
+MAXIMUM_ERROR_FIX_CHARACTERS = 130
 MAXIMUM_OUTPUT_PATH_CHARACTERS = 200
 MAXIMUM_WARNINGS = 5
 MAXIMUM_WARNING_CHARACTERS = 160
@@ -42,7 +45,7 @@ _ANGLE_TOLERANCE_DEGREES = 1e-3
 _GRO_ORTHORHOMBIC_VALUES = 3
 _GRO_TRICLINIC_VALUES = 9
 _CRYST1_MINIMUM_LENGTH = 54
-_PREFIXED_ABSOLUTE_PATH = re.compile(r"(?<![\w.~-])(?:[A-Za-z]:[\\/]|/)[^\s'\"(),;:]+")
+_PREFIXED_ABSOLUTE_PATH = re.compile(r"(?<![\w.~<>-])(?:[A-Za-z]:[\\/]|/)[^\s'\"(),;:<>]+")
 _WARNING_LINE = re.compile(r"(?:^|\s)(\w+Warning): (.+)$")
 _REMEDY_VERBS = (
     "increase",
@@ -202,13 +205,21 @@ def _split_fix(message: str) -> tuple[str, str | None]:
     return message, None
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 def error_response(error: ToolError) -> ToolResponse:
     """Render a refusal or failure as one compact, actionable result."""
-    structured: dict[str, Any] = {"status": error.status, "message": error.message}
-    text = f"{error.status}: {error.message}"
-    if error.fix:
-        structured["fix"] = error.fix
-        text += f" Fix: {error.fix}"
+    # The text line repeats message and fix, so they share one character budget
+    # that keeps the whole response within the 150-token error budget.
+    fix = _clip(" ".join(error.fix.split()), MAXIMUM_ERROR_FIX_CHARACTERS) if error.fix else ""
+    message = _clip(" ".join(error.message.split()), ERROR_MESSAGE_AND_FIX_CHARACTERS - len(fix))
+    structured: dict[str, Any] = {"status": error.status, "message": message}
+    text = f"{error.status}: {message}"
+    if fix:
+        structured["fix"] = fix
+        text += f" Fix: {fix}"
     return ToolResponse(structured, text, is_error=True)
 
 
@@ -354,7 +365,8 @@ class Workspace:
                 "absolute output paths are not allowed",
                 "use a workspace-relative path such as builds/my_slab",
             )
-        parts = pure.parts
+        # Inspect the raw components: PurePosixPath silently drops "." and "//".
+        parts = tuple(requested.removesuffix("/").split("/"))
         if any(part in {"", ".", ".."} for part in parts):
             raise ToolError("refused", "output must not contain '.' or '..' components")
         if any(part.startswith(".") for part in parts):
@@ -672,7 +684,7 @@ class CelluloseForgeMCP:
             registry = workspace.load_registry()
             build_id = allocate_build_id(request, requested_output, registry)
             output = workspace.resolve_output(
-                requested_output or f"{DEFAULT_BUILD_ROOT}/{build_id}"
+                f"{DEFAULT_BUILD_ROOT}/{build_id}" if requested_output is None else requested_output
             )
             relative_output = workspace.relative(output)
             owner = next(

@@ -1,0 +1,296 @@
+{
+ "allomorph": "I-beta",
+ "cellulose_forge_version": "1.3.0",
+ "chain_boundary": "periodic",
+ "chain_count": 18,
+ "charmm36_release": "charmm36-feb2026_cgenff-5.0.ff",
+ "chirality_validation": {
+  "configuration": "D-cellulose",
+  "expected_signed_volume_sign": "negative",
+  "minimum_absolute_signed_volume_angstrom3": 1.4897228914310898,
+  "residue_count": 108,
+  "status": "passed",
+  "stereocentre": "C1",
+  "substituent_order": [
+   "O5",
+   "C2",
+   "H1"
+  ]
+ },
+ "crystallographic_atom_count": 2268,
+ "degree_polymerization": 6,
+ "force_field": "CHARMM36",
+ "force_field_atom_count": 2268,
+ "generated_chain_charge": -8.326672684688674e-16,
+ "geometry_annotations": [
+  "shape=slab face=(1,1,0) layers=3",
+  "chains_per_layer=6 total_chains=18",
+  "degree_polymerization=6",
+  "chain_boundary=periodic",
+  "d_hkl=5.316996 angstrom",
+  "vacuum=20.000000 angstrom",
+  "padding_z=0.000000 angstrom total longitudinal padding",
+  "surface normal aligned with Cartesian -z; chains aligned with Cartesian -y",
+  "orientation_transform=proper_rotation determinant=+1",
+  "chain numbering starts at requested low-z face; within each layer low-x to high-x",
+  "size_mode=exact_counts"
+ ],
+ "interaction_counts_per_chain": {
+  "angles": 246,
+  "bonds": 132,
+  "dihedrals": 396,
+  "pairs": 378
+ },
+ "md_engines": [
+  "gromacs",
+  "namd"
+ ],
+ "namd_validation": {
+  "explicit_one_four_pair_count_per_chain": 378,
+  "force_switch_angstrom": [
+   10.0,
+   12.0
+  ],
+  "parameter_sha256": "9acd5f1d887afaf5e2cdc0e420440ab912cc2b584f787120d6845dd077d58ee6",
+  "pme": true,
+  "position_restraints": true,
+  "status": "written; NAMD interoperability and short-dynamics smoke validated"
+ },
+ "outputs": {
+  "coordinates": "structure.pdb",
+  "gromacs_coordinates": "structure.gro",
+  "gromacs_force_field": "charmm36.ff",
+  "gromacs_minimization_input": "minim.mdp",
+  "gromacs_molecule_topology": "cellulose_charmm36.itp",
+  "gromacs_nvt_input": "nvt.mdp",
+  "gromacs_single_point_mdp": "single_point_gromacs.mdp",
+  "gromacs_topology": "system.top",
+  "namd_configuration": "run_namd.conf",
+  "namd_coordinates": "structure_namd.pdb",
+  "namd_parameters": "par_all36_carb.prm",
+  "namd_psf": "system.psf",
+  "namd_restraint_reference": "restraints_namd.pdb",
+  "namd_single_point_configuration": "single_point_namd.conf",
+  "namd_single_point_coordinates": "single_point.coor",
+  "single_point_energy_adapter": "single_point_energy.py",
+  "single_point_runner": "run_single_point_comparison.sh",
+  "single_point_shared_coordinates": "single_point_coordinates.gro"
+ },
+ "periodic_glycosidic_bond_validation": {
+  "mapped_geometry": {
+   "bond_count": 108,
+   "maximum_distance_angstrom": 1.428976320843135
+  },
+  "written_topology": {
+   "bond_count": 108,
+   "maximum_distance_angstrom": 1.428976320843135,
+   "molecule_count": 18,
+   "molecule_type_count": 2
+  }
+ },
+ "position_restraints": {
+  "atom_selection": "heavy atoms in each selected chain",
+  "chain_mapping": [
+   {
+    "global_atom_end": 126,
+    "global_atom_start": 1,
+    "gromacs_molecule_index": 1,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 7,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 252,
+    "global_atom_start": 127,
+    "gromacs_molecule_index": 2,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 8,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 378,
+    "global_atom_start": 253,
+    "gromacs_molecule_index": 3,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 9,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 504,
+    "global_atom_start": 379,
+    "gromacs_molecule_index": 4,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 10,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 630,
+    "global_atom_start": 505,
+    "gromacs_molecule_index": 5,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 11,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 756,
+    "global_atom_start": 631,
+    "gromacs_molecule_index": 6,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 12,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 882,
+    "global_atom_start": 757,
+    "gromacs_molecule_index": 7,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 13,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1008,
+    "global_atom_start": 883,
+    "gromacs_molecule_index": 8,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 14,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1134,
+    "global_atom_start": 1009,
+    "gromacs_molecule_index": 9,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 15,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1260,
+    "global_atom_start": 1135,
+    "gromacs_molecule_index": 10,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 16,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1386,
+    "global_atom_start": 1261,
+    "gromacs_molecule_index": 11,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 17,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1512,
+    "global_atom_start": 1387,
+    "gromacs_molecule_index": 12,
+    "molecule_type": "CARB_6",
+    "original_chain_id": 18,
+    "restraint_status": "free"
+   },
+   {
+    "global_atom_end": 1638,
+    "global_atom_start": 1513,
+    "gromacs_molecule_index": 13,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 1,
+    "restraint_status": "restrained"
+   },
+   {
+    "global_atom_end": 1764,
+    "global_atom_start": 1639,
+    "gromacs_molecule_index": 14,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 2,
+    "restraint_status": "restrained"
+   },
+   {
+    "global_atom_end": 1890,
+    "global_atom_start": 1765,
+    "gromacs_molecule_index": 15,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 3,
+    "restraint_status": "restrained"
+   },
+   {
+    "global_atom_end": 2016,
+    "global_atom_start": 1891,
+    "gromacs_molecule_index": 16,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 4,
+    "restraint_status": "restrained"
+   },
+   {
+    "global_atom_end": 2142,
+    "global_atom_start": 2017,
+    "gromacs_molecule_index": 17,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 5,
+    "restraint_status": "restrained"
+   },
+   {
+    "global_atom_end": 2268,
+    "global_atom_start": 2143,
+    "gromacs_molecule_index": 18,
+    "molecule_type": "CARB_6_RESTRAINED",
+    "original_chain_id": 6,
+    "restraint_status": "restrained"
+   }
+  ],
+  "define": "POSRES_CELLULOSE",
+  "force_constants_kj_mol_nm2": [
+   1000.0,
+   1000.0,
+   1000.0
+  ],
+  "layer_mapping": [
+   {
+    "chain_ids": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    "layer_id": 1
+   },
+   {
+    "chain_ids": [
+     7,
+     8,
+     9,
+     10,
+     11,
+     12
+    ],
+    "layer_id": 2
+   },
+   {
+    "chain_ids": [
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "layer_id": 3
+   }
+  ],
+  "selected_chain_ids": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "selected_layer_ids": [
+   1
+  ]
+ },
+ "reference_force_field": "/home/researcher/.local/share/cellulose-forge/forcefields/charmm36-feb2026_cgenff-5.0.ff",
+ "shape": "slab",
+ "status": "supported",
+ "topology_source": "native BGLC residue with periodic 14bb linkage"
+}
