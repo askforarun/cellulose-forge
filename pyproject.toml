@@ -60,9 +60,13 @@ all-python-engines = [
   "openmm>=8.1",
   "parmed>=4.2",
 ]
+mcp = [
+  "mcp>=2.3,<3",
+]
 
 [project.scripts]
 cellulose-forge = "cellulose_forge.cli:main"
+cellulose-forge-mcp = "cellulose_forge.mcp_server.server:main"
 
 [project.urls]
 Documentation = "https://github.com/askforarun/cellulose-forge#readme"
@@ -122,3 +126,8 @@ select = ["B", "C4", "E", "F", "I", "N", "PERF", "PIE", "PL", "PTH", "RUF", "UP"
 python_version = "3.11"
 strict = true
 packages = ["cellulose_forge"]
+
+# The MCP SDK is an optional extra; type-check the core without it installed.
+[[tool.mypy.overrides]]
+module = ["mcp", "mcp.*", "mcp_types", "mcp_types.*", "anyio", "anyio.*"]
+ignore_missing_imports = true
