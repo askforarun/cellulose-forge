@@ -184,6 +184,12 @@ Errors:
   reservations are never reclaimed based only on age. The lock file
   (`.cellulose_forge_mcp/workspace.lock`) is never deleted, and a request that
   cannot take the lock within `--lock-timeout` is refused with a short error.
+- After confirming that the original server or host is no longer building,
+  recover an unverifiable crashed reservation with
+  `cellulose-forge-mcp --workspace WORKSPACE --release-reservation OUTPUT`.
+  The command restores an overwritten predecessor, removes only that
+  reservation's staging directory, updates the registry, and exits. Never use
+  it against a live builder.
 - Results contain workspace-relative paths only. Local absolute paths inside
   build reports and messages are redacted to `<local>/name`.
 - Tool parameters cannot set executables, interpreters, parameter files,

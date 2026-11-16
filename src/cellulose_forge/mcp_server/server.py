@@ -114,6 +114,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=30.0,
         help="seconds to wait for the shared workspace lock before refusing (default 30)",
     )
+    parser.add_argument(
+        "--release-reservation",
+        metavar="OUTPUT",
+        help="recover one crashed build reservation, then exit (stop its original server first)",
+    )
     return parser
 
 
@@ -139,7 +144,13 @@ def config_from_arguments(argv: Sequence[str] | None = None) -> ServerConfig:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the stdio MCP server."""
-    config = config_from_arguments(argv)
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    config = config_from_arguments(arguments)
+    administrative = build_parser().parse_args(arguments)
+    if administrative.release_reservation:
+        CelluloseForgeMCP(config).release_reservation(administrative.release_reservation)
+        print(f"released reservation for {administrative.release_reservation}")
+        return 0
     anyio, _types, _server_class = _require_sdk()
     from mcp.server.stdio import stdio_server  # noqa: PLC0415
 

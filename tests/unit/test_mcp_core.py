@@ -1034,7 +1034,7 @@ def test_concurrent_builds_into_one_output_are_refused_not_interleaved(tmp_path:
     assert contended.structured == {
         "status": "refused",
         "message": "output same is being built by another request",
-        "fix": "wait, then use check_build",
+        "fix": "wait, or use the documented --release-reservation recovery command",
     }
     assert outcome["first"].structured["build_id"] == in_progress_id
     assert second.call("check_build", {"build_id": in_progress_id}).structured["status"] == "ok"
@@ -1172,6 +1172,61 @@ def test_expired_builder_cannot_release_a_replacement_reservation(tmp_path: Path
     assert reservation["token"] == replacement_token
     assert replacement_staging.joinpath("new.txt").read_text(encoding="utf-8") == "new"
     assert not old_staging.exists()
+    assert not output.exists()
+
+
+def test_log_write_failure_releases_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    path_type = type(server.workspace.logs)
+    original = path_type.write_text
+
+    def fail_log(path: Path, *args: Any, **kwargs: Any) -> int:
+        if path.suffix == ".log":
+            raise OSError("disk full")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(path_type, "write_text", fail_log)
+    response = server.call("build", _opls_request(3, "run"))
+
+    assert response.structured["message"] == "OSError: disk full"
+    assert server.workspace.read_state()["reservations"] == {}
+    assert not (server.workspace.root / "run").exists()
+
+
+def test_commit_rename_failure_rolls_back_and_releases_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    path_type = type(server.workspace.staging)
+    original = path_type.rename
+
+    def fail_staging_rename(path: Path, target: Path) -> Path:
+        if path.parent.name == "staging":
+            raise OSError("cross-device link")
+        return original(path, target)
+
+    monkeypatch.setattr(path_type, "rename", fail_staging_rename)
+    response = server.call("build", _opls_request(3, "run"))
+
+    assert response.structured["message"] == "OSError: cross-device link"
+    assert server.workspace.read_state()["reservations"] == {}
+    assert not (server.workspace.root / "run").exists()
+
+
+def test_administrator_can_release_unverifiable_reservation(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    _build_id, output, staging, _token = server._reserve(
+        _opls_request(3, "run"), "run", overwrite=False
+    )
+    staging.mkdir()
+    (staging / "partial").write_text("partial", encoding="utf-8")
+
+    server.release_reservation("run")
+
+    assert server.workspace.read_state()["reservations"] == {}
+    assert not staging.exists()
     assert not output.exists()
 
 

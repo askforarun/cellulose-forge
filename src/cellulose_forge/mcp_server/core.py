@@ -527,6 +527,34 @@ def load_report(directory: Path) -> dict[str, Any]:
     return report
 
 
+def _process_identity(pid: int) -> str | None:
+    """Return a start identity that distinguishes reused process IDs."""
+    stat = Path(f"/proc/{pid}/stat")
+    boot_id = Path("/proc/sys/kernel/random/boot_id")
+    if stat.is_file() and boot_id.is_file():
+        try:
+            # Field 22 is the process start time in clock ticks.  The command
+            # name may contain spaces, so split only after its final ')'.
+            fields = stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+            return f"{boot_id.read_text(encoding='utf-8').strip()}:{fields[19]}"
+        except (OSError, IndexError):
+            return None
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(
+                ("ps", "-p", str(pid), "-o", "lstart="),
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=2,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        value = result.stdout.strip()
+        return value or None
+    return None
+
+
 def report_engines(report: Mapping[str, Any]) -> list[str]:
     """Engines recorded by any report flavour."""
     engines = report.get("md_engines", report.get("engines", []))
@@ -756,6 +784,10 @@ class CelluloseForgeMCP:
                 return False
             except PermissionError:
                 return True
+            recorded = reservation.get("process_identity")
+            current = _process_identity(pid)
+            if isinstance(recorded, str) and current is not None:
+                return recorded == current
             return True
         # Never reclaim a reservation merely because it is old. On Windows or
         # another host sharing the workspace we cannot prove that its owner is
@@ -806,7 +838,7 @@ class CelluloseForgeMCP:
                 raise ToolError(
                     "refused",
                     f"output {relative_output} is being built by another request",
-                    "wait, then use check_build",
+                    "wait, or use the documented --release-reservation recovery command",
                 )
             owner = _owner(builds, relative_output)
             if output.exists() or output.is_symlink():
@@ -834,6 +866,7 @@ class CelluloseForgeMCP:
                 "build_id": build_id,
                 "host": socket.gethostname(),
                 "pid": os.getpid(),
+                "process_identity": _process_identity(os.getpid()),
                 "replaced": replaced,
                 "staging": workspace.relative(staging),
                 "token": token,
@@ -856,31 +889,57 @@ class CelluloseForgeMCP:
                     "the build no longer owns its workspace reservation",
                     "run the build again",
                 )
-            state["reservations"].pop(relative_output)
             replaced = reservation.get("replaced")
             staging = reservation.get("staging")
-            if entry is None:
-                self._rollback(relative_output, staging, replaced)
-            else:
-                staged = workspace.root / str(staging)
-                output = workspace.root / relative_output
-                if output.exists() or output.is_symlink() or not staged.is_dir():
+            try:
+                if entry is None:
                     self._rollback(relative_output, staging, replaced)
-                    workspace.write_state(state)
-                    raise ToolError(
-                        "failed",
-                        "the reserved output changed before the build could be committed",
-                        "choose another output and rebuild",
-                    )
-                staged.rename(output)
-                if replaced is not None and (workspace.root / replaced).is_dir():
-                    shutil.rmtree(workspace.root / replaced)
-                owner = _owner(state["builds"], relative_output)
-                if owner is not None:
-                    del state["builds"][owner]
-                state["builds"][str(entry["build_id"])] = {
-                    key: value for key, value in entry.items() if key != "build_id"
-                }
+                else:
+                    # Re-resolve while holding the lock to catch a swapped
+                    # symlink or changed parent immediately before commit.
+                    output = workspace.resolve_output(relative_output)
+                    staged = workspace.root / str(staging)
+                    if output.exists() or output.is_symlink() or not staged.is_dir():
+                        raise ToolError(
+                            "failed",
+                            "the reserved output changed before the build could be committed",
+                            "choose another output and rebuild",
+                        )
+                    staged.rename(output)
+                    owner = _owner(state["builds"], relative_output)
+                    if owner is not None:
+                        del state["builds"][owner]
+                    state["builds"][str(entry["build_id"])] = {
+                        key: value for key, value in entry.items() if key != "build_id"
+                    }
+                    if replaced is not None and (workspace.root / replaced).is_dir():
+                        # The new build is already committed. Failure to remove
+                        # old trash must not roll it back or strand the registry.
+                        try:
+                            shutil.rmtree(workspace.root / replaced)
+                        except OSError:
+                            pass
+            except BaseException:
+                # Best-effort rollback must also persist removal of the failed
+                # reservation, otherwise a live server can block the path forever.
+                self._rollback(relative_output, staging, replaced)
+                state["reservations"].pop(relative_output, None)
+                workspace.write_state(state)
+                raise
+            state["reservations"].pop(relative_output, None)
+            workspace.write_state(state)
+
+    def release_reservation(self, requested_output: str) -> None:
+        """Administratively recover one unverifiable crashed reservation."""
+        workspace = self.workspace
+        with workspace.locked():
+            output = workspace.resolve_output(requested_output)
+            relative_output = workspace.relative(output)
+            state = workspace.read_state()
+            reservation = state["reservations"].pop(relative_output, None)
+            if reservation is None:
+                raise ToolError("refused", f"output {relative_output} is not reserved")
+            self._rollback(relative_output, reservation.get("staging"), reservation.get("replaced"))
             workspace.write_state(state)
 
     def build(self, arguments: dict[str, Any]) -> ToolResponse:
@@ -895,6 +954,7 @@ class CelluloseForgeMCP:
             request, requested_output, overwrite=overwrite
         )
         relative_output = workspace.relative(output)
+        staged_log = workspace.logs / f"{build_id}.{token[:8]}.log"
         log_path = workspace.logs / f"{build_id}.log"
         try:
             result = self.runner(
@@ -902,40 +962,46 @@ class CelluloseForgeMCP:
                 workspace.root,
                 self.config.build_timeout_seconds,
             )
+            staged_log.write_text(
+                "\n".join(
+                    (
+                        f"exit status: {result.returncode}"
+                        + (" (timed out)" if result.timed_out else ""),
+                        "--- stdout ---",
+                        result.stdout,
+                        "--- stderr ---",
+                        result.stderr,
+                    )
+                ),
+                encoding="utf-8",
+            )
+            log = workspace.relative(log_path)
+            if result.returncode != 0 or result.timed_out or find_report(staging) is None:
+                raise self._build_failure(result, workspace.relative(staged_log))
+            # Read the staged report before commit, so a later overwrite cannot
+            # change the successful response being assembled.
+            report = load_report(staging)
+            staged_log.replace(log_path)
+            self._release(
+                relative_output,
+                token,
+                {
+                    "build_id": build_id,
+                    "cellulose_forge_version": __version__,
+                    "digest": _digest(request, requested_output),
+                    "log": log,
+                    "output": relative_output,
+                    "request": request,
+                },
+            )
         except BaseException:
-            self._release(relative_output, token, None)
+            try:
+                self._release(relative_output, token, None)
+            except ToolError as release_error:
+                if "no longer owns" not in release_error.message:
+                    raise
             raise
-        log_path.write_text(
-            "\n".join(
-                (
-                    f"exit status: {result.returncode}"
-                    + (" (timed out)" if result.timed_out else ""),
-                    "--- stdout ---",
-                    result.stdout,
-                    "--- stderr ---",
-                    result.stderr,
-                )
-            ),
-            encoding="utf-8",
-        )
-        log = workspace.relative(log_path)
-        if result.returncode != 0 or result.timed_out or find_report(staging) is None:
-            self._release(relative_output, token, None)
-            raise self._build_failure(result, log)
-        self._release(
-            relative_output,
-            token,
-            {
-                "build_id": build_id,
-                "cellulose_forge_version": __version__,
-                "digest": _digest(request, requested_output),
-                "log": log,
-                "output": relative_output,
-                "request": request,
-            },
-        )
         stderr = result.stderr
-        report = load_report(output)
         summary = self._build_summary(
             build_id, output, report, request=request, stderr=stderr, log=log, detail=detail
         )

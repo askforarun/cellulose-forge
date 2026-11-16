@@ -104,9 +104,11 @@ transactions, never for a whole build:
 
 A concurrent request for a reserved output is refused with a one-line
 message. A reservation is recovered automatically only when a same-host POSIX
-process can be proved not to exist. An unverifiable reservation (for example,
-from another host or Windows) is never reclaimed merely because it is old;
-this avoids two live processes writing the same output. If the lock cannot be
+process identity (PID plus start identity) can be proved not to exist or no
+longer match. An unverifiable reservation (for example, from another host or
+Windows) is never reclaimed merely because it is old; this avoids two live
+processes writing the same output. An administrator can recover it explicitly
+with `--release-reservation OUTPUT` after stopping the original server. If the lock cannot be
 obtained within the lock timeout (30 s by default, `--lock-timeout`), the
 request is refused with a one-line error rather than queued.
 
