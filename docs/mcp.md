@@ -51,6 +51,7 @@ executables are launch options, never tool parameters:
 | `--openmm-python` | interpreter with OpenMM, if not the server's own |
 | `--lammps-executable`, `--namd-executable` | engine checks in `doctor` |
 | `--build-timeout` | seconds per build (default 3600) |
+| `--lock-timeout` | seconds to wait for the shared workspace lock before refusing (default 30) |
 
 ### Client configuration
 
@@ -178,7 +179,9 @@ Errors:
   briefly; each build first reserves its output, so a second request for the
   same output is refused ("being built by another request") instead of
   interleaving. A server that dies mid-build leaves a reservation that the
-  next request recovers, restoring any build it was replacing.
+  next request recovers, restoring any build it was replacing. The lock file
+  (`.cellulose_forge_mcp/workspace.lock`) is never deleted, and a request that
+  cannot take the lock within `--lock-timeout` is refused with a short error.
 - Results contain workspace-relative paths only. Local absolute paths inside
   build reports and messages are redacted to `<local>/name`.
 - Tool parameters cannot set executables, interpreters, parameter files,

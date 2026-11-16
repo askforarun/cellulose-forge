@@ -1138,19 +1138,154 @@ def test_stale_reservation_from_a_dead_server_is_recovered(tmp_path: Path) -> No
     assert again.structured["message"] == f"output run already holds {build_id}"
 
 
-def test_a_held_workspace_lock_gives_a_short_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    server = _server(tmp_path, FakeRunner("opls_gromacs"))
-    monkeypatch.setattr(core, "WORKSPACE_LOCK_TIMEOUT_SECONDS", 0.1)
-    other = FileLock(server.workspace.control / "workspace.lock")
+_HOLD_LOCK_SCRIPT = """
+import sys, time
+from filelock import FileLock
+lock = FileLock(sys.argv[1], thread_local=False, preserve_lock_file=True)
+with lock:
+    print("held", flush=True)
+    time.sleep(float(sys.argv[2]))
+"""
 
-    with other:
+
+def test_a_lock_held_by_another_process_gives_a_short_refusal(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"), lock_timeout_seconds=0.2)
+    script = tmp_path / "hold_lock.py"
+    script.write_text(_HOLD_LOCK_SCRIPT, encoding="utf-8")
+    holder = subprocess.Popen(
+        [sys.executable, str(script), str(server.workspace.lock_path), "3"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
         response = server.call("build", _opls_request(3, "run"))
+        check = server.call("check_build", {"build_id": "build_abcdef"})
+    finally:
+        holder.wait(timeout=30)
 
     assert response.structured == {
         "status": "refused",
-        "message": "the MCP workspace is locked by another server",
+        "message": "the MCP workspace is locked by another server (waited 0.2 s)",
         "fix": "retry shortly",
     }
+    _within(response, "error")
+    assert check.structured["message"] == "unknown build_id build_abcdef"  # reads need no lock
+    assert server.workspace.lock_path.exists()  # never deleted, by either process
+    assert not (server.workspace.root / "run").exists()
+    after = server.call("build", _opls_request(3, "run"))
+    assert after.structured["status"] == "ok"
+
+
+def test_failed_overwrite_restores_the_build_while_another_server_waits(tmp_path: Path) -> None:
+    config = ServerConfig(workspace=tmp_path / "shared")
+    started, release = threading.Event(), threading.Event()
+
+    class FailingRunner(FakeRunner):
+        def __call__(self, arguments: Sequence[str], workspace: Path, timeout: float) -> RunResult:
+            started.set()
+            release.wait(10)
+            return RunResult(2, "", "cellulose-forge: error: simulated refusal\n")
+
+    first = CelluloseForgeMCP(config, runner=FakeRunner("opls_gromacs"))
+    request = _opls_request(3, "run")
+    build_id = first.call("build", request).structured["build_id"]
+    failing = CelluloseForgeMCP(config, runner=FailingRunner())
+    observer = CelluloseForgeMCP(config, runner=FakeRunner("opls_gromacs"))
+    outcome: dict[str, ToolResponse] = {}
+    thread = threading.Thread(
+        target=lambda: outcome.setdefault(
+            "failed", failing.call("build", {**request, "overwrite": True})
+        )
+    )
+    thread.start()
+    assert started.wait(10)
+
+    during_check = observer.call("check_build", {"build_id": build_id})
+    during_build = observer.call("build", {**request, "overwrite": True})
+    release.set()
+    thread.join()
+
+    assert during_check.structured["message"] == f"{build_id} is being rebuilt"
+    assert during_build.structured["message"] == "output run is being built by another request"
+    assert outcome["failed"].structured["message"] == "simulated refusal"
+    assert observer.call("check_build", {"build_id": build_id}).structured == {
+        "status": "ok",
+        "build_id": build_id,
+    }
+    state = observer.workspace.read_state()
+    assert state["reservations"] == {}
+    assert list(state["builds"]) == [build_id]
+    assert not any(observer.workspace.trash.iterdir())
+
+
+def test_registry_reads_never_see_a_partial_write(tmp_path: Path) -> None:
+    writer = _server(tmp_path, FakeRunner())
+    reader = CelluloseForgeMCP(ServerConfig(workspace=tmp_path / "workspace"))
+    stop = threading.Event()
+    padding = "x" * 20000
+
+    def write() -> None:
+        index = 0
+        while not stop.is_set():
+            builds = {f"build_{index:06x}": {"output": f"builds/{index}", "padding": padding}}
+            with writer.workspace.locked():
+                writer.workspace.write_state({"builds": builds, "reservations": {}})
+            index += 1
+
+    thread = threading.Thread(target=write)
+    thread.start()
+    try:
+        reads = [reader.workspace.read_state() for _ in range(300)]
+    finally:
+        stop.set()
+        thread.join()
+
+    assert all(len(state["builds"]) <= 1 for state in reads)
+    assert any(state["builds"] for state in reads)
+
+
+def test_every_capability_row_carries_the_same_engine_qualifier(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner())
+
+    everything = server.call("list_capabilities", {"all": True}).structured["rows"]
+    cellulose = server.call("list_capabilities", {"polymer": "cellulose"}).structured["rows"]
+
+    marked = {
+        (row["polymer"], row["force_field"]): row["finite_only_engines"]
+        for row in everything
+        if "finite_only_engines" in row
+    }
+    assert marked == {("cellulose", "glycam"): ["amber"], ("chitin", "glycam"): ["amber"]}
+    glycam = next(row for row in cellulose if row["force_field"] == "glycam")
+    assert glycam["finite_only_engines"] == ["amber"]
+    for row in everything:
+        for engine in ("gromacs", "openmm", "lammps", "namd"):
+            assert engine not in row.get("finite_only_engines", [])
+
+
+def test_periodic_amber_build_returns_the_cli_refusal(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+
+    response = server.call(
+        "build",
+        {
+            "allomorph": "I-beta",
+            "shape": "bulk",
+            "cells": [3, 3, 4],
+            "chain_boundary": "periodic",
+            "force_field": "glycam",
+            "engines": ["amber"],
+        },
+    )
+
+    assert response.is_error
+    assert response.structured["status"] == "refused"
+    assert response.structured["message"].startswith(
+        "native Amber output currently supports finite chains only; Amber does not "
+        "minimum-image bonded terms across the periodic chain boundary"
+    )
+    assert "Traceback" not in _serialized(response)
+    assert server.workspace.read_state() == {"builds": {}, "reservations": {}}
     _within(response, "error")

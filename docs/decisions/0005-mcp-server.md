@@ -104,7 +104,16 @@ A concurrent request for a reserved output is refused with a one-line
 message. A reservation whose process no longer exists on the same host, or
 which is older than the build timeout plus ten minutes, is treated as stale:
 its partial output is removed and any replaced build restored. If the lock
-cannot be obtained within 30 s, the request is refused rather than queued.
+cannot be obtained within the lock timeout (30 s by default, `--lock-timeout`),
+the request is refused with a one-line error rather than queued.
+
+The lock is a native OS lock (`flock`/`LockFileEx`) on a lock file that is
+never deleted (`preserve_lock_file=True`), so one process can only wait for
+another's active lock: nothing deletes it, ages it out or steals it, and a
+filesystem without OS locking fails loudly instead of falling back to a
+reclaimable soft lock. Registry files are replaced atomically, so reads by
+`check_build` and `explain_provenance`, which take no lock, see either the
+previous or the next complete registry, never a partial one.
 
 ### Engine constraints in capability rows
 

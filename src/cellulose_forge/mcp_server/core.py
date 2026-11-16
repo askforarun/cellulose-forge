@@ -151,6 +151,7 @@ class ServerConfig:
     lammps_executable: str = "lmp"
     namd_executable: str = "namd3"
     build_timeout_seconds: float = 3600.0
+    lock_timeout_seconds: float = WORKSPACE_LOCK_TIMEOUT_SECONDS
 
 
 def estimate_tokens(value: object) -> int:
@@ -339,7 +340,7 @@ def validate_arguments(
 class Workspace:
     """A configured root that contains every output, log and the registry."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, lock_timeout: float = WORKSPACE_LOCK_TIMEOUT_SECONDS) -> None:
         if not str(root):
             raise ValueError("an MCP workspace root is required")
         root = Path(root).expanduser()
@@ -359,7 +360,13 @@ class Workspace:
         # module never fails, and the launcher can print the install hint instead.
         from filelock import FileLock, Timeout  # noqa: PLC0415
 
-        self._file_lock = FileLock(self.control / "workspace.lock", thread_local=False)
+        # A native OS lock on a pathname that is never unlinked: a process can
+        # only wait for another's active lock, never delete or age it out, and
+        # filesystems without OS locking fail loudly instead of falling back to
+        # a reclaimable "soft" lock.
+        self.lock_path = self.control / "workspace.lock"
+        self.lock_timeout = lock_timeout
+        self._file_lock = FileLock(self.lock_path, thread_local=False, preserve_lock_file=True)
         self._lock_timeout: type[Exception] = Timeout
 
     def relative(self, path: Path) -> str:
@@ -437,10 +444,13 @@ class Workspace:
         """
         with self._thread_lock:
             try:
-                self._file_lock.acquire(timeout=WORKSPACE_LOCK_TIMEOUT_SECONDS)
+                self._file_lock.acquire(timeout=self.lock_timeout)
             except self._lock_timeout as error:
                 raise ToolError(
-                    "refused", "the MCP workspace is locked by another server", "retry shortly"
+                    "refused",
+                    "the MCP workspace is locked by another server "
+                    f"(waited {self.lock_timeout:g} s)",
+                    "retry shortly",
                 ) from error
             try:
                 yield
@@ -658,7 +668,7 @@ class CelluloseForgeMCP:
     redactor: Redactor = field(init=False)
 
     def __post_init__(self) -> None:
-        self.workspace = Workspace(self.config.workspace)
+        self.workspace = Workspace(self.config.workspace, self.config.lock_timeout_seconds)
         self.redactor = Redactor(self.workspace.root)
 
     # -- dispatch -----------------------------------------------------------

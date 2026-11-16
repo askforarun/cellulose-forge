@@ -108,6 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lammps-executable", default="lmp")
     parser.add_argument("--namd-executable", default="namd3")
     parser.add_argument("--build-timeout", type=float, default=3600.0, help="seconds per build")
+    parser.add_argument(
+        "--lock-timeout",
+        type=float,
+        default=30.0,
+        help="seconds to wait for the shared workspace lock before refusing (default 30)",
+    )
     return parser
 
 
@@ -127,6 +133,7 @@ def config_from_arguments(argv: Sequence[str] | None = None) -> ServerConfig:
         lammps_executable=args.lammps_executable,
         namd_executable=args.namd_executable,
         build_timeout_seconds=args.build_timeout,
+        lock_timeout_seconds=args.lock_timeout,
     )
 
 
