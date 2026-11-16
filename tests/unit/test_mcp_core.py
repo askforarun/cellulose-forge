@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -1116,15 +1117,18 @@ def test_stale_reservation_from_a_dead_server_is_recovered(tmp_path: Path) -> No
     trash = workspace.trash / f"{build_id}_crashed"
     workspace.trash.mkdir(parents=True, exist_ok=True)
     (workspace.root / "run").rename(trash)
-    (workspace.root / "run").mkdir()
-    (workspace.root / "run" / "partial.txt").write_text("half-written", encoding="utf-8")
+    token = "deadbeef" * 4
+    staging = workspace.staging / token
+    staging.mkdir()
+    (staging / "partial.txt").write_text("half-written", encoding="utf-8")
     state = workspace.read_state()
     state["reservations"]["run"] = {
         "build_id": build_id,
         "host": socket.gethostname(),
         "pid": _dead_pid(),
         "replaced": workspace.relative(trash),
-        "started": time.time(),
+        "staging": workspace.relative(staging),
+        "token": token,
     }
     with workspace.locked():
         workspace.write_state(state)
@@ -1133,9 +1137,42 @@ def test_stale_reservation_from_a_dead_server_is_recovered(tmp_path: Path) -> No
     again = server.call("build", request)
 
     assert checked.structured == {"status": "ok", "build_id": build_id}
-    assert not (workspace.root / "run" / "partial.txt").exists()
+    assert not staging.exists()
     assert workspace.read_state()["reservations"] == {}
     assert again.structured["message"] == f"output run already holds {build_id}"
+
+
+def test_expired_builder_cannot_release_a_replacement_reservation(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    request = _opls_request(3, "run")
+    build_id, output, old_staging, old_token = server._reserve(request, "run", overwrite=False)
+    old_staging.mkdir()
+    (old_staging / "old.txt").write_text("old", encoding="utf-8")
+
+    replacement_token = "cafebabe" * 4
+    replacement_staging = server.workspace.staging / replacement_token
+    replacement_staging.mkdir()
+    (replacement_staging / "new.txt").write_text("new", encoding="utf-8")
+    with server.workspace.locked():
+        state = server.workspace.read_state()
+        state["reservations"]["run"] = {
+            "build_id": build_id,
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+            "replaced": None,
+            "staging": server.workspace.relative(replacement_staging),
+            "token": replacement_token,
+        }
+        server.workspace.write_state(state)
+
+    with pytest.raises(core.ToolError, match="no longer owns"):
+        server._release("run", old_token, None)
+
+    reservation = server.workspace.read_state()["reservations"]["run"]
+    assert reservation["token"] == replacement_token
+    assert replacement_staging.joinpath("new.txt").read_text(encoding="utf-8") == "new"
+    assert not old_staging.exists()
+    assert not output.exists()
 
 
 _HOLD_LOCK_SCRIPT = """

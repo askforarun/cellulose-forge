@@ -95,17 +95,20 @@ transactions, never for a whole build:
 
 1. **Reserve** (locked): resolve the output, refuse it if it is already
    reserved or occupied, move a build being overwritten aside, and record a
-   reservation (build ID, host, process ID, start time).
-2. **Build** (unlocked): run the CLI.
-3. **Commit or roll back** (locked): register the build, or remove the partial
-   output and restore the previous build, then drop the reservation.
+   reservation with an unguessable ownership token.
+2. **Build** (unlocked): run the CLI in a reservation-specific staging
+   directory, never in the final output directory.
+3. **Commit or roll back** (locked): verify the ownership token, atomically
+   install and register the staged build, or remove only that staging directory
+   and restore the previous build, then drop the reservation.
 
 A concurrent request for a reserved output is refused with a one-line
-message. A reservation whose process no longer exists on the same host, or
-which is older than the build timeout plus ten minutes, is treated as stale:
-its partial output is removed and any replaced build restored. If the lock
-cannot be obtained within the lock timeout (30 s by default, `--lock-timeout`),
-the request is refused with a one-line error rather than queued.
+message. A reservation is recovered automatically only when a same-host POSIX
+process can be proved not to exist. An unverifiable reservation (for example,
+from another host or Windows) is never reclaimed merely because it is old;
+this avoids two live processes writing the same output. If the lock cannot be
+obtained within the lock timeout (30 s by default, `--lock-timeout`), the
+request is refused with a one-line error rather than queued.
 
 The lock is a native OS lock (`flock`/`LockFileEx`) on a lock file that is
 never deleted (`preserve_lock_file=True`), so one process can only wait for

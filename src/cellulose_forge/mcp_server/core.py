@@ -21,7 +21,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -34,7 +33,6 @@ from cellulose_forge.mcp_server import schemas
 
 CONTROL_DIRECTORY = ".cellulose_forge_mcp"
 WORKSPACE_LOCK_TIMEOUT_SECONDS = 30.0
-_STALE_RESERVATION_GRACE_SECONDS = 600.0
 DEFAULT_BUILD_ROOT = "builds"
 DIAGNOSTIC_CHARACTERS = 400
 # 58 characters of framing + 2 x (message + fix) must stay within 600 (150 tokens).
@@ -351,8 +349,10 @@ class Workspace:
         self.control = self.root / CONTROL_DIRECTORY
         self.logs = self.control / "logs"
         self.trash = self.control / "replaced"
+        self.staging = self.control / "staging"
         self.registry_path = self.control / "registry.json"
         self.logs.mkdir(parents=True, exist_ok=True)
+        self.staging.mkdir(parents=True, exist_ok=True)
         # Threads of one server share the thread lock; separate server processes
         # (one per MCP client) share the workspace file lock.
         self._thread_lock = threading.Lock()
@@ -757,18 +757,21 @@ class CelluloseForgeMCP:
             except PermissionError:
                 return True
             return True
-        started = reservation.get("started")
-        limit = self.config.build_timeout_seconds + _STALE_RESERVATION_GRACE_SECONDS
-        return isinstance(started, int | float) and time.time() - started < limit
+        # Never reclaim a reservation merely because it is old. On Windows or
+        # another host sharing the workspace we cannot prove that its owner is
+        # dead; treating it as live is safer than allowing two writers.
+        return True
 
-    def _rollback(self, relative_output: str, replaced: str | None) -> None:
-        """Remove a partial output and restore the build it was replacing (lock held)."""
+    def _rollback(self, relative_output: str, staging: str | None, replaced: str | None) -> None:
+        """Remove this reservation's staging output and restore its predecessor."""
         output = self.workspace.root / relative_output
-        if output.is_dir() and not output.is_symlink():
-            shutil.rmtree(output)
+        if staging is not None:
+            staged = self.workspace.root / staging
+            if staged.is_dir() and not staged.is_symlink():
+                shutil.rmtree(staged)
         if replaced is not None:
             previous = self.workspace.root / replaced
-            if previous.is_dir():
+            if previous.is_dir() and not output.exists():
                 previous.rename(output)
 
     def _recover_stale_reservations(self, state: dict[str, dict[str, dict[str, Any]]]) -> None:
@@ -780,13 +783,13 @@ class CelluloseForgeMCP:
         ]
         for relative_output in stale:
             reservation = state["reservations"].pop(relative_output)
-            self._rollback(relative_output, reservation.get("replaced"))
+            self._rollback(relative_output, reservation.get("staging"), reservation.get("replaced"))
         if stale:
             self.workspace.write_state(state)
 
     def _reserve(
         self, request: Mapping[str, Any], requested_output: str | None, *, overwrite: bool
-    ) -> tuple[str, Path, str | None]:
+    ) -> tuple[str, Path, Path, str]:
         """Claim an output directory for one build (short critical section)."""
         workspace = self.workspace
         with workspace.locked():
@@ -797,6 +800,7 @@ class CelluloseForgeMCP:
             output = workspace.resolve_output(
                 f"{DEFAULT_BUILD_ROOT}/{build_id}" if requested_output is None else requested_output
             )
+            output.parent.mkdir(parents=True, exist_ok=True)
             relative_output = workspace.relative(output)
             if relative_output in reservations:
                 raise ToolError(
@@ -824,26 +828,51 @@ class CelluloseForgeMCP:
                 target = workspace.trash / f"{owner}_{uuid.uuid4().hex[:8]}"
                 output.rename(target)
                 replaced = workspace.relative(target)
+            token = uuid.uuid4().hex
+            staging = workspace.staging / token
             reservations[relative_output] = {
                 "build_id": build_id,
                 "host": socket.gethostname(),
                 "pid": os.getpid(),
                 "replaced": replaced,
-                "started": time.time(),
+                "staging": workspace.relative(staging),
+                "token": token,
             }
             workspace.write_state(state)
-        return build_id, output, replaced
+        return build_id, output, staging, token
 
-    def _release(self, relative_output: str, entry: Mapping[str, Any] | None) -> None:
+    def _release(self, relative_output: str, token: str, entry: Mapping[str, Any] | None) -> None:
         """Commit a finished build, or roll back a failed one, and drop its reservation."""
         workspace = self.workspace
         with workspace.locked():
             state = workspace.read_state()
-            reservation = state["reservations"].pop(relative_output, {})
+            reservation = state["reservations"].get(relative_output)
+            if reservation is None or reservation.get("token") != token:
+                staged = workspace.staging / token
+                if staged.is_dir() and not staged.is_symlink():
+                    shutil.rmtree(staged)
+                raise ToolError(
+                    "failed",
+                    "the build no longer owns its workspace reservation",
+                    "run the build again",
+                )
+            state["reservations"].pop(relative_output)
             replaced = reservation.get("replaced")
+            staging = reservation.get("staging")
             if entry is None:
-                self._rollback(relative_output, replaced)
+                self._rollback(relative_output, staging, replaced)
             else:
+                staged = workspace.root / str(staging)
+                output = workspace.root / relative_output
+                if output.exists() or output.is_symlink() or not staged.is_dir():
+                    self._rollback(relative_output, staging, replaced)
+                    workspace.write_state(state)
+                    raise ToolError(
+                        "failed",
+                        "the reserved output changed before the build could be committed",
+                        "choose another output and rebuild",
+                    )
+                staged.rename(output)
                 if replaced is not None and (workspace.root / replaced).is_dir():
                     shutil.rmtree(workspace.root / replaced)
                 owner = _owner(state["builds"], relative_output)
@@ -862,17 +891,19 @@ class CelluloseForgeMCP:
         requested_output = arguments.get("output")
         workspace = self.workspace
         self._check_server_configuration(request)
-        build_id, output, _replaced = self._reserve(request, requested_output, overwrite=overwrite)
+        build_id, output, staging, token = self._reserve(
+            request, requested_output, overwrite=overwrite
+        )
         relative_output = workspace.relative(output)
         log_path = workspace.logs / f"{build_id}.log"
         try:
             result = self.runner(
-                self._cli_arguments(request, output),
+                self._cli_arguments(request, staging),
                 workspace.root,
                 self.config.build_timeout_seconds,
             )
         except BaseException:
-            self._release(relative_output, None)
+            self._release(relative_output, token, None)
             raise
         log_path.write_text(
             "\n".join(
@@ -888,11 +919,12 @@ class CelluloseForgeMCP:
             encoding="utf-8",
         )
         log = workspace.relative(log_path)
-        if result.returncode != 0 or result.timed_out or find_report(output) is None:
-            self._release(relative_output, None)
+        if result.returncode != 0 or result.timed_out or find_report(staging) is None:
+            self._release(relative_output, token, None)
             raise self._build_failure(result, log)
         self._release(
             relative_output,
+            token,
             {
                 "build_id": build_id,
                 "cellulose_forge_version": __version__,

@@ -178,8 +178,10 @@ Errors:
   workspace. Registry updates take a cross-process file lock, held only
   briefly; each build first reserves its output, so a second request for the
   same output is refused ("being built by another request") instead of
-  interleaving. A server that dies mid-build leaves a reservation that the
-  next request recovers, restoring any build it was replacing. The lock file
+  interleaving. Each request builds in its own staging directory and must
+  present its reservation token before the result is atomically installed.
+  A dead same-host POSIX process is recovered automatically; unverifiable
+  reservations are never reclaimed based only on age. The lock file
   (`.cellulose_forge_mcp/workspace.lock`) is never deleted, and a request that
   cannot take the lock within `--lock-timeout` is refused with a short error.
 - Results contain workspace-relative paths only. Local absolute paths inside
