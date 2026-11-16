@@ -199,7 +199,8 @@ CHARMM36/GROMACS+OpenMM, CHARMM36/NAMD with restraints, OpenFF and OPLS-AA.
 |---|---|---|
 | tool list, as received by a client | 1,500 | 955 |
 | `build` summary | 350 | 91–182 |
-| `list_capabilities` (filtered) | 400 | 65 |
+| `list_capabilities` (filtered) | 400 | 65–165 |
+| `list_capabilities` (`all=true`, explicit full table) | not budgeted | 449 |
 | `check_build` summary | 250 | 14 |
 | `doctor` summary | 250 | 11 |
 | `explain_provenance` summary | 300 | 32–158 |
@@ -207,4 +208,5 @@ CHARMM36/GROMACS+OpenMM, CHARMM36/NAMD with restraints, OpenFF and OPLS-AA.
 
 The whole 18-call session (one capability query, one doctor call, six builds
 of which one is refused, and a check and a provenance query per successful
-build) costs about 1,400 tokens.
+build) costs about 1,400 tokens: 1,410 with the stored reports in CI, and
+1,432 when every build runs through the real CLI.
