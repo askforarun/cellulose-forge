@@ -6,6 +6,14 @@ All notable changes to CelluloseForge are documented in this file.
 
 ### Added
 
+- Optional token-efficient MCP server, `cellulose-forge-mcp`
+  (`pip install "cellulose-forge[mcp]"`), exposing `build`,
+  `list_capabilities`, `check_build`, `doctor` and `explain_provenance` over
+  stdio. It wraps the existing validated CLI builders without changing any
+  scientific behaviour, confines outputs to a configured workspace, returns
+  compact structured summaries with stable build IDs, and is covered by CI
+  token budgets.
+
 - Selective heavy-atom chain and layer restraints for CHARMM36/NAMD and for
   GLYCAM06j-1 or CHARMM36 LAMMPS output. Both backends preserve deterministic
   chain selection and Cartesian-axis choices, convert the CLI force constants

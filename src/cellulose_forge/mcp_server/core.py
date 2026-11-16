@@ -485,14 +485,23 @@ def report_atom_count(report: Mapping[str, Any]) -> int | None:
 
 
 def report_artifacts(report: Mapping[str, Any]) -> dict[str, str]:
-    """Artifact role -> file name, keeping only file-name entries."""
+    """Artifact role -> file name, keeping only file-name entries.
+
+    Some reports also record settings under ``outputs`` (for example OpenFF's
+    ``validation_platform: "Reference"``); every CelluloseForge artifact has an
+    extension, so names without one are not files.
+    """
     outputs = report.get("outputs", {})
     if not isinstance(outputs, Mapping):
         return {}
     return {
         str(role): name
         for role, name in outputs.items()
-        if isinstance(name, str) and name and "/" not in name and "\\" not in name
+        if isinstance(name, str)
+        and "." in name.strip(".")
+        and "/" not in name
+        and "\\" not in name
+        and " " not in name
     }
 
 

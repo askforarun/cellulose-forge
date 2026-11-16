@@ -1316,6 +1316,22 @@ validation workflow instead of trusting an agent's textual account. A retained
 proof-of-concept record is available in
 [`validation/agent_orchestration_demo/`](validation/agent_orchestration_demo/).
 
+### MCP server
+
+Agents that speak the Model Context Protocol can use CelluloseForge through
+five typed tools (`build`, `list_capabilities`, `check_build`, `doctor`,
+`explain_provenance`) instead of a shell. The server wraps the same validated
+CLI builders and adds no scientific logic; responses are compact summaries
+with build IDs, and generated files stay in a configured workspace.
+
+```bash
+pip install "cellulose-forge[mcp]"
+cellulose-forge-mcp --workspace ~/cf-builds
+```
+
+See [docs/mcp.md](docs/mcp.md) for client configuration, the safety model and
+the measured token budgets.
+
 ## Development and testing
 
 ```bash

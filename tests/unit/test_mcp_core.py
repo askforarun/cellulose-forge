@@ -712,6 +712,33 @@ def test_provenance_without_restraints(tmp_path: Path) -> None:
     assert response.structured["provenance"] == {"restraints": "none"}
 
 
+def test_report_settings_under_outputs_are_not_artifacts(tmp_path: Path) -> None:
+    report = json.loads((FIXTURES / "openff_gromacs.json").read_text(encoding="utf-8"))
+    assert report["outputs"]["validation_platform"] == "Reference"
+
+    server = _server(tmp_path, FakeRunner("openff_gromacs"))
+    built = server.call(
+        "build",
+        {
+            "allomorph": "I-beta",
+            "shape": "bulk",
+            "cells": [3, 3, 3],
+            "chain_boundary": "periodic",
+            "force_field": "openff",
+        },
+    )
+    build_id = built.structured["build_id"]
+
+    assert built.structured["artifacts"] == [
+        "minim.mdp",
+        "nvt.mdp",
+        "structure.gro",
+        "system.top",
+    ]
+    assert not (server.workspace.root / "builds" / build_id / "Reference").exists()
+    assert server.call("check_build", {"build_id": build_id}).structured["status"] == "ok"
+
+
 # ---------------------------------------------------------------------------
 # Six-build session, budgets and determinism
 # ---------------------------------------------------------------------------
