@@ -1151,13 +1151,33 @@ no longer holds.
 
 ## Validation
 
-Validation establishes that CelluloseForge builds each force-field model
-correctly and that the generated systems run. It does not assess how well a
-force field reproduces the structure or mechanics of cellulose crystals; that
-requires long simulations compared with experiment. Scripts are in
+Most validation establishes that CelluloseForge builds each force-field model
+correctly and that the generated systems run. The scoped I-beta bulk benchmark
+below additionally assesses lattice retention; it does not establish broader
+structural or mechanical accuracy, which requires longer simulations and more
+experimental observables. Scripts are in
 [`validation/`](validation/) and results in
 [`validation/results/`](validation/results/); results files record the
 CelluloseForge commit and software versions used.
+
+### Anhydrous cellulose I-beta bulk-lattice benchmark
+
+An anhydrous periodic cellulose I-beta bulk matrix retained the experimental
+lattice with modest mean deviations for every tested force field:
+
+| Force field | Δa | Δb | Δc | Δγ | Δcell volume |
+|---|---:|---:|---:|---:|---:|
+| GLYCAM06j-1 | -2.08% | +0.22% | +3.88% | +0.70° | +1.80% |
+| CHARMM36 | +1.43% | +1.59% | +0.67% | +1.72° | +3.33% |
+| OpenFF Sage | -0.68% | -1.38% | +1.71% | +0.26° | -0.43% |
+| OPLS-AA | +2.28% | -0.74% | +0.56% | +2.67° | +1.44% |
+| OPLS-AA-SEI | +0.21% | -1.16% | +0.30% | +0.44° | -0.75% |
+
+This benchmark validates retention of the anhydrous I-beta bulk lattice under
+the tested protocol. It is not a universal ranking of the force fields and
+does not by itself validate hydration, mechanics, other allomorphs, slabs, or
+fibrils. Axis-specific deviations are reported because cell-volume agreement
+can conceal compensating changes in individual lattice parameters.
 
 ### Crystallography and stereochemistry
 
