@@ -231,6 +231,28 @@ head -n 8 cellulose_forge_tutorial/ibeta_4x4x5_bulk.pdb
 Use bulk geometry when the intended system is periodic in all three crystal
 directions. Surface simulations should instead use a slab.
 
+### Interpreting the I-beta bulk-lattice benchmark
+
+CelluloseForge's validation includes an anhydrous periodic cellulose I-beta
+bulk benchmark under a common simulation protocol. The mean deviations from
+the experimental cell are:
+
+| Force field | Δa | Δb | Δc | Δγ | Δcell volume |
+|---|---:|---:|---:|---:|---:|
+| GLYCAM06j-1 | -2.08% | +0.22% | +3.88% | +0.70° | +1.80% |
+| CHARMM36 | +1.43% | +1.59% | +0.67% | +1.72° | +3.33% |
+| OpenFF Sage | -0.68% | -1.38% | +1.71% | +0.26° | -0.43% |
+| OPLS-AA | +2.28% | -0.74% | +0.56% | +2.67° | +1.44% |
+| OPLS-AA-SEI | +0.21% | -1.16% | +0.30% | +0.44° | -0.75% |
+
+These values validate retention of the anhydrous I-beta bulk lattice only
+under the tested protocol. They are not a universal ranking of the force
+fields and do not validate hydration, mechanics, other allomorphs, slabs,
+fibrils, CHARMM Drude, or AMOEBA. Inspect the axis-specific deviations rather
+than cell volume alone, because changes in different axes can compensate. See
+the [README validation section](../README.md#anhydrous-cellulose-i-beta-bulk-lattice-benchmark)
+for the maintained summary and scope.
+
 ## 5. Build a finite I-beta `(110)` slab
 
 The exact-count interface directly specifies molecular layers, chains in each
