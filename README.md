@@ -2,7 +2,7 @@
 
 # CelluloseForge
 
-### Agent-ready builder for simulation-ready cellulose and chitin crystals, with cross-engine energy verification
+### Crystallography-first construction and cross-engine validation of atomistic cellulose and chitin models
 
 [![CI](https://github.com/askforarun/cellulose-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/askforarun/cellulose-forge/actions/workflows/ci.yml)
 [![Python 3.11 | 3.12 | 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](#requirements)
