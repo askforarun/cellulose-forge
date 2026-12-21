@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the software release and the underlying Cellulose-Builder publication."
+message: "If you use this software, please cite the CelluloseForge preprint and the archived software release."
 title: "CelluloseForge"
 type: software
 version: 1.4.0
@@ -11,18 +11,18 @@ identifiers:
 authors:
   - family-names: "Sridhar"
     given-names: "Arun Srikanth"
+    orcid: "https://orcid.org/0000-0002-1984-3513"
 repository-code: "https://github.com/askforarun/cellulose-forge"
-references:
-  - type: article
-    title: "Cellulose-Builder: A toolkit for building crystalline structures of cellulose"
-    authors:
-      - family-names: Gomes
-        given-names: Thiago C. F.
-      - family-names: Skaf
-        given-names: Munir S.
-    journal: Journal of Computational Chemistry
-    volume: 33
-    start: 1338
-    end: 1346
-    year: 2012
-    doi: 10.1002/jcc.22959
+preferred-citation:
+  type: article
+  title: "CelluloseForge: Crystallography-first construction of cellulose systems for molecular simulation"
+  authors:
+    - family-names: "Sridhar"
+      given-names: "Arun Srikanth"
+      orcid: "https://orcid.org/0000-0002-1984-3513"
+    - family-names: "Bajada"
+      given-names: "Mark A."
+  journal: "ChemRxiv"
+  year: 2026
+  doi: "10.26434/chemrxiv.15011884/v1"
+  url: "https://chemrxiv.org/doi/full/10.26434/chemrxiv.15011884/v1"
