@@ -18,7 +18,7 @@
 
 </div>
 
-![CelluloseForge overview showing supported cellulose structures and GROMACS force-field outputs](https://raw.githubusercontent.com/askforarun/cellulose-forge/main/docs/assets/celluloseforge-overview.png)
+![CelluloseForge overview showing supported crystal geometries, force fields, and molecular-dynamics engines](docs/assets/celluloseforge-force-fields-banner.png)
 
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
