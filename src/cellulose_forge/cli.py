@@ -11,6 +11,12 @@ from pathlib import Path
 
 from cellulose_forge import __version__
 from cellulose_forge.amber import write_glycam_amber_system
+from cellulose_forge.amoeba import (
+    AMOEBA_SOURCE_COMMIT,
+    AMOEBA_SOURCE_REPOSITORY,
+    validate_amoeba_source_directory,
+    write_amoeba_system,
+)
 from cellulose_forge.charmm36 import (
     FiniteCharmm36Topology,
     PeriodicCharmm36Topology,
@@ -31,6 +37,12 @@ from cellulose_forge.clashes import (
 from cellulose_forge.coordinates import write_coordinates, write_mapped_coordinates
 from cellulose_forge.crystallography import AllomorphDefinition, MillerIndex, load_allomorph
 from cellulose_forge.doctor import render_json, render_text, run_diagnostics
+from cellulose_forge.drude import (
+    DRUDE_RELEASE,
+    validate_drude_toppar_directory,
+    validate_namd_restraint_force,
+    write_drude_namd_system,
+)
 from cellulose_forge.forcefields import (
     CHARMM36_RELEASE,
     discover_charmm36_directory,
@@ -89,6 +101,7 @@ from cellulose_forge.restraints import (
     ChainRestraints,
     group_mapped_chains,
     resolve_chain_restraints,
+    resolve_mapped_restraint_atoms,
 )
 from cellulose_forge.run_inputs import (
     GROMACS_CUTOFF_ANGSTROM,
@@ -241,7 +254,16 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     build.add_argument(
         "--force-field",
-        choices=["none", "glycam", "charmm36", "openff", "opls-aa", "opls-aa-sei"],
+        choices=[
+            "none",
+            "glycam",
+            "charmm36",
+            "charmm-drude",
+            "amoeba",
+            "openff",
+            "opls-aa",
+            "opls-aa-sei",
+        ],
         default="none",
         help=(
             "write coordinates only or a force-field system; openff, opls-aa and "
@@ -276,6 +298,31 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--charmm-parameter-file",
         type=Path,
         help="canonical CHARMM carbohydrate PRM copied into NAMD output",
+    )
+    build.add_argument(
+        "--drude-toppar-directory",
+        type=Path,
+        help=(
+            "official CHARMM Drude 2023 directory containing the audited 2023a main and "
+            "carbohydrate streams"
+        ),
+    )
+    build.add_argument(
+        "--amoeba-source-directory",
+        type=Path,
+        help=(
+            "user-supplied checkout of WelbornGroup/Newman_D-Glucose_2026 at the "
+            "audited source commit; CelluloseForge does not redistribute these files"
+        ),
+    )
+    build.add_argument(
+        "--drude-construction-only",
+        action="store_true",
+        help=(
+            "write the CHARMM Drude PSF and coordinates without NAMD or OpenMM run "
+            "inputs; required for periodic chains because neither engine images their "
+            "cross-boundary lone-pair hosts correctly"
+        ),
     )
     build.add_argument(
         "--tleap-executable",
@@ -313,6 +360,15 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=float,
         metavar=("FX", "FY", "FZ"),
         help="heavy-atom position-restraint force constants in kJ mol^-1 nm^-2",
+    )
+    build.add_argument(
+        "--restrain-atom-names",
+        nargs="+",
+        metavar="ATOM_NAME",
+        help=(
+            "optional canonical mapped-template atom names within the selected chains or "
+            "layers; the default restrains all real heavy atoms"
+        ),
     )
     build.add_argument("--output", type=Path, required=True)
 
@@ -385,6 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
     if args.command == "build":
         _resolve_md_engines(args, build_parser())
         _validate_namd_options(args, build_parser())
+        _validate_amoeba_options(args, build_parser())
         if args.padding_longitudinal is not None and args.padding_z is not None:
             build_parser().error(
                 "--padding-longitudinal and deprecated --padding-z are mutually exclusive"
@@ -438,6 +495,12 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
         elif args.force_field == "charmm36":
             _check_force_field_box(args, crystal, build_parser())
             _write_charmm36_build(args, crystal, build_parser(), definition)
+        elif args.force_field == "charmm-drude":
+            _check_force_field_box(args, crystal, build_parser())
+            _write_drude_build(args, crystal, build_parser(), definition)
+        elif args.force_field == "amoeba":
+            _check_force_field_box(args, crystal, build_parser())
+            _write_amoeba_build(args, crystal, build_parser(), definition)
         elif args.force_field == "openff":
             _check_force_field_box(args, crystal, build_parser())
             _write_openff_build(args, crystal, build_parser(), definition)
@@ -451,9 +514,10 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
                     args.restrain_chains,
                     args.restrain_layers,
                     args.restraint_force,
+                    args.restrain_atom_names,
                 )
             ):
-                build_parser().error("chain restraints require --force-field glycam or charmm36")
+                build_parser().error("chain restraints require a supported force-field backend")
             args.output.parent.mkdir(parents=True, exist_ok=True)
             chemical_atom_count = None
             if args.chain_boundary == "finite":
@@ -539,6 +603,10 @@ def _resolve_md_engines(args: argparse.Namespace, parser: argparse.ArgumentParse
         engines = tuple(dict.fromkeys(args.md_engine))
     elif args.force_field == "none":
         engines = ()
+    elif args.force_field == "charmm-drude":
+        engines = ("namd",)
+    elif args.force_field == "amoeba":
+        engines = ("openmm",)
     else:
         engines = ("gromacs",)
 
@@ -549,12 +617,54 @@ def _resolve_md_engines(args: argparse.Namespace, parser: argparse.ArgumentParse
     args.md_engines = engines
 
 
+def _validate_amoeba_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Validate experimental AMOEBA inputs before crystal construction."""
+    if args.force_field != "amoeba":
+        if args.amoeba_source_directory is not None:
+            parser.error("--amoeba-source-directory requires --force-field amoeba")
+        return
+    if args.amoeba_source_directory is None:
+        parser.error("--force-field amoeba requires --amoeba-source-directory")
+    if args.polymer != "cellulose":
+        parser.error("experimental AMOEBA output currently supports native cellulose only")
+    if args.shape not in {"slab", "fibril"} or args.chain_boundary != "finite":
+        parser.error("experimental AMOEBA output currently supports finite slabs and fibrils only")
+    if args.allomorph == "I-alpha" and args.shape == "slab":
+        parser.error(
+            "AMOEBA I-alpha slabs are temporarily unsupported because the shared slab "
+            "builder can create close contacts across the lateral periodic seam; the "
+            "I-alpha 36-chain fibril remains supported"
+        )
+    if args.degree_polymerization is None:
+        parser.error("experimental AMOEBA output requires --degree-polymerization")
+    try:
+        validate_amoeba_source_directory(args.amoeba_source_directory, args.degree_polymerization)
+    except ValueError as error:
+        parser.error(str(error))
+
+
 def _validate_namd_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """Validate NAMD-only inputs before any output directory is created."""
+    """Validate NAMD and shared CHARMM Drude inputs before writing output."""
+    if args.drude_construction_only and args.force_field != "charmm-drude":
+        parser.error("--drude-construction-only requires --force-field charmm-drude")
     requested = "namd" in args.md_engines
+    if args.force_field == "charmm-drude":
+        if args.charmm_parameter_file is not None:
+            parser.error("--charmm-parameter-file is not used by --force-field charmm-drude")
+        if args.drude_toppar_directory is None:
+            parser.error("--force-field charmm-drude requires --drude-toppar-directory")
+        if args.chain_boundary == "periodic" and not args.drude_construction_only:
+            parser.error(
+                "periodic CHARMM Drude chains are construction-only: three lone pairs per "
+                "chain have a host across the periodic boundary; NAMD and OpenMM do not image "
+                "those hosts correctly; pass --drude-construction-only to write only the PSF "
+                "and coordinates"
+            )
     if args.charmm_parameter_file is not None and not requested:
         parser.error("--charmm-parameter-file requires --md-engine namd")
     if not requested:
+        return
+    if args.force_field == "charmm-drude":
         return
     if args.charmm_parameter_file is None:
         parser.error("--md-engine namd requires --charmm-parameter-file")
@@ -697,7 +807,14 @@ def _write_openmm_output(  # noqa: PLR0913
             restraints=(
                 None
                 if restraints is None
-                else heavy_atom_restraints(mapped, restraints.chain_ids, restraints.force_constants)
+                else heavy_atom_restraints(
+                    mapped,
+                    restraints.chain_ids,
+                    restraints.force_constants,
+                    atom_names=restraints.atom_names,
+                    polymer=args.polymer,
+                    naming="charmm" if args.force_field == "charmm36" else "glycam",
+                )
             ),
             python_executable=args.openmm_python,
         )
@@ -715,12 +832,19 @@ def _write_lammps_output(  # noqa: PLR0913
     parser: argparse.ArgumentParser,
 ) -> tuple[LammpsSystemFiles, dict[str, object]]:
     """Write an exact LAMMPS system through the validated force graph."""
-    selected = (
-        None
-        if restraints is None
-        else heavy_atom_restraints(mapped, restraints.chain_ids, restraints.force_constants)
-    )
     try:
+        selected = (
+            None
+            if restraints is None
+            else heavy_atom_restraints(
+                mapped,
+                restraints.chain_ids,
+                restraints.force_constants,
+                atom_names=restraints.atom_names,
+                polymer=args.polymer,
+                naming="charmm" if args.force_field == "charmm36" else "glycam",
+            )
+        )
         return write_lammps_system(
             mapped,
             gromacs_topology,
@@ -910,7 +1034,12 @@ def _write_opls_build(
         parser.error(f"{name} {args.shape}s require --chain-boundary finite or periodic")
     if any(
         value is not None
-        for value in (args.restrain_chains, args.restrain_layers, args.restraint_force)
+        for value in (
+            args.restrain_chains,
+            args.restrain_layers,
+            args.restraint_force,
+            args.restrain_atom_names,
+        )
     ):
         parser.error(f"{name} position restraints are not implemented")
     if args.output.suffix:
@@ -1000,7 +1129,12 @@ def _write_openff_build(
         parser.error("this geometry is outside the validated OpenFF Sage scope")
     if any(
         value is not None
-        for value in (args.restrain_chains, args.restrain_layers, args.restraint_force)
+        for value in (
+            args.restrain_chains,
+            args.restrain_layers,
+            args.restraint_force,
+            args.restrain_atom_names,
+        )
     ):
         parser.error("OpenFF Sage position restraints are not implemented")
     if args.output.suffix:
@@ -1128,7 +1262,18 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
             parser.error(str(error))
     restraints = _resolve_restraints(args, crystal, parser)
     chain_mapping = None
+    resolved_restraint_atoms = None
     if restraints is not None:
+        try:
+            resolved_restraint_atoms = resolve_mapped_restraint_atoms(
+                mapped,
+                restraints.chain_ids,
+                requested_atom_names=restraints.atom_names,
+                polymer=args.polymer,
+                naming="charmm",
+            )
+        except ValueError as error:
+            parser.error(str(error))
         mapped, chain_mapping = group_mapped_chains(
             mapped,
             restraints.chain_ids,
@@ -1154,6 +1299,7 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
             gromacs_directory,
             restrained_chain_count=len(restraints.chain_ids) if restraints else 0,
             restraint_force=restraints.force_constants if restraints else None,
+            restraint_canonical_atom_names=restraints.atom_names if restraints else (),
             polymer=args.polymer,
         )
         gromacs_run_inputs = (
@@ -1195,6 +1341,18 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
                 args.charmm_parameter_file
             )
             try:
+                namd_restraints = (
+                    None
+                    if restraints is None
+                    else heavy_atom_restraints(
+                        mapped,
+                        restraints.chain_ids,
+                        restraints.force_constants,
+                        atom_names=restraints.atom_names,
+                        polymer=args.polymer,
+                        naming="charmm",
+                    )
+                )
                 namd_files = write_namd_system(
                     mapped,
                     topology,
@@ -1202,7 +1360,9 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
                     gro_path,
                     args.output,
                     periodic_chains=args.chain_boundary == "periodic",
-                    restraint_chain_ids=(() if restraints is None else restraints.chain_ids),
+                    restraint_atom_indices=(
+                        () if namd_restraints is None else namd_restraints.atom_indices
+                    ),
                     restraint_force=(None if restraints is None else restraints.force_constants),
                 )
                 namd_metadata = {
@@ -1304,6 +1464,7 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
             "written_topology": written_periodic_bond_validation,
         }
     if restraints is not None:
+        assert resolved_restraint_atoms is not None
         report["position_restraints"] = {
             "define": f"POSRES_{args.polymer.upper()}",
             "selected_chain_ids": list(restraints.chain_ids),
@@ -1313,7 +1474,14 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
                 for layer_id, chain_ids in restraints.layer_mapping
             ],
             "force_constants_kj_mol_nm2": list(restraints.force_constants),
-            "atom_selection": "heavy atoms in each selected chain",
+            "selection_mode": restraints.selection_mode,
+            "canonical_atom_names": list(restraints.atom_names),
+            "resolved_atom_count": len(resolved_restraint_atoms.atom_indices),
+            "atom_selection": (
+                "all real heavy atoms in each selected chain"
+                if not restraints.atom_names
+                else "named real heavy atoms in each selected chain"
+            ),
             "chain_mapping": chain_mapping,
         }
     if crystal.allomorph == "II":
@@ -1333,6 +1501,242 @@ def _write_charmm36_build(  # noqa: PLR0912, PLR0915
         json.dumps(report, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+
+
+def _write_drude_build(
+    args: argparse.Namespace,
+    crystal: BulkCrystal,
+    parser: argparse.ArgumentParser,
+    definition: AllomorphDefinition,
+) -> None:
+    """Write the experimental native CHARMM Drude NAMD/OpenMM bundle."""
+    if args.output.suffix:
+        parser.error("--output must be a directory for --force-field charmm-drude")
+    if args.polymer != "cellulose":
+        parser.error("experimental CHARMM Drude output currently supports cellulose only")
+    restraints = _resolve_restraints(args, crystal, parser)
+    if restraints is not None and args.drude_construction_only:
+        parser.error("CHARMM Drude construction-only output cannot apply position restraints")
+    requested_engines = tuple(args.md_engines)
+    if restraints is not None:
+        if not any(value > 0.0 for value in restraints.force_constants):
+            parser.error("position restraints require at least one positive force constant")
+        if "namd" in requested_engines:
+            try:
+                validate_namd_restraint_force(restraints.force_constants)
+            except ValueError as error:
+                parser.error(str(error))
+    assert args.drude_toppar_directory is not None
+    lj_correction = dispersion_correction("charmm-drude", args.shape)
+    try:
+        # Refuse a missing or unaudited stream directory before writing anything.
+        validate_drude_toppar_directory(args.drude_toppar_directory)
+    except ValueError as error:
+        parser.error(str(error))
+    write_runners = not args.drude_construction_only
+    try:
+        files = write_drude_namd_system(
+            crystal,
+            args.drude_toppar_directory,
+            args.output,
+            chain_boundary=args.chain_boundary,
+            lj_correction=lj_correction,
+            write_run_input=write_runners and "namd" in requested_engines,
+            write_openmm_runner=write_runners and "openmm" in requested_engines,
+            restraint_chain_ids=(() if restraints is None else restraints.chain_ids),
+            restraint_atom_names=(() if restraints is None else restraints.atom_names),
+            restraint_force=(None if restraints is None else restraints.force_constants),
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    coordinate_path = write_coordinates(crystal, args.output / "structure.pdb")
+    report = {
+        "cellulose_forge_version": __version__,
+        "allomorph": crystal.allomorph,
+        "shape": args.shape,
+        "force_field": "CHARMM Drude polarizable carbohydrate force field",
+        "force_field_release": DRUDE_RELEASE,
+        "status": (
+            "experimental; native topology not yet compared with a CHARMM-generated "
+            "reference; a finite I-beta slab passes short NAMD 3.0.3 and OpenMM 8.6.1 "
+            "regressions, but production and independent energy validation remain pending"
+        ),
+        "md_engines": list(requested_engines),
+        "chain_boundary": args.chain_boundary,
+        "construction_only": args.drude_construction_only,
+        "long_range_lj_correction": lj_correction,
+        "long_range_lj_correction_note": (
+            "project default (on for bulk crystals, off for slabs and fibrils); not yet "
+            "checked against a CHARMM or NAMD reference"
+        ),
+        "topology_counts": files.counts,
+        "known_limitations": _drude_limitations(args.chain_boundary),
+        "degree_polymerization": _crystal_degree_polymerization(crystal),
+        "chain_count": len(set(crystal.chain_numbers)),
+        "crystallographic_atom_count": crystal.atom_count,
+        "source_sha256": files.source_sha256,
+        "topology_method": (
+            "native CelluloseForge generator applying the official BGLC and 14bb "
+            "definitions; no CHARMM, VMD or psfgen executable"
+        ),
+        "outputs": {
+            "crystal_coordinates": coordinate_path.name,
+            "namd_psf": files.psf.name,
+            "namd_coordinates": files.pdb.name,
+            "namd_binary_coordinates": files.binary_coordinates.name,
+            "namd_configuration": (
+                None if files.configuration is None else files.configuration.name
+            ),
+            "openmm_runner": (None if files.openmm_runner is None else files.openmm_runner.name),
+            "namd_restraint_reference": (
+                None if files.restraint_reference is None else files.restraint_reference.name
+            ),
+            "drude_main_stream": files.main_stream.name,
+            "drude_carbohydrate_stream": files.carbohydrate_stream.name,
+        },
+        "geometry_annotations": list(crystal.annotations),
+        "chirality_validation": _validate_polymer_chirality(crystal, args.polymer),
+        "crystallographic_source": {
+            "definition": f"{definition.polymer}/{definition.name}",
+            "citation": definition.citation,
+            "doi": definition.doi,
+        },
+    }
+    if restraints is not None:
+        report["position_restraints"] = {
+            "selected_chain_ids": list(restraints.chain_ids),
+            "selected_layer_ids": list(restraints.layer_ids),
+            "layer_mapping": [
+                {"layer_id": layer_id, "chain_ids": list(chain_ids)}
+                for layer_id, chain_ids in restraints.layer_mapping
+            ],
+            "force_constants_kj_mol_nm2": list(restraints.force_constants),
+            "selection_mode": restraints.selection_mode,
+            "canonical_atom_names": list(restraints.atom_names),
+            "resolved_atom_count": files.counts["position_restraint_atoms"],
+            "atom_selection": (
+                "all real heavy atoms in each selected chain"
+                if not restraints.atom_names
+                else "named real heavy atoms in each selected chain"
+            ),
+        }
+    (args.output / "build_report.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def _write_amoeba_build(
+    args: argparse.Namespace,
+    crystal: BulkCrystal,
+    parser: argparse.ArgumentParser,
+    definition: AllomorphDefinition,
+) -> None:
+    """Write the experimental finite-cellulose AMOEBA/OpenMM bundle."""
+    if args.output.suffix:
+        parser.error("--output must be a directory for --force-field amoeba")
+    restraints = _resolve_restraints(args, crystal, parser)
+    if restraints is not None and not any(value > 0.0 for value in restraints.force_constants):
+        parser.error("position restraints require at least one positive force constant")
+    assert args.amoeba_source_directory is not None
+    assert args.degree_polymerization is not None
+    try:
+        files = write_amoeba_system(
+            crystal,
+            args.amoeba_source_directory,
+            args.output,
+            args.degree_polymerization,
+            restraint_chain_ids=(() if restraints is None else restraints.chain_ids),
+            restraint_atom_names=(() if restraints is None else restraints.atom_names),
+            restraint_force=(None if restraints is None else restraints.force_constants),
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    report = {
+        "cellulose_forge_version": __version__,
+        "polymer": "cellulose",
+        "allomorph": crystal.allomorph,
+        "shape": args.shape,
+        "force_field": "AMOEBA beta-(1->4)-D-glucose",
+        "status": (
+            "experimental construction milestone; parameter transfer to crystalline "
+            "cellulose and force-field accuracy have not been validated"
+        ),
+        "source_repository": AMOEBA_SOURCE_REPOSITORY,
+        "source_commit": AMOEBA_SOURCE_COMMIT,
+        "source_sha256": files.source_sha256,
+        "md_engines": list(args.md_engines),
+        "chain_boundary": args.chain_boundary,
+        "degree_polymerization": args.degree_polymerization,
+        "chain_count": len(set(crystal.chain_numbers)),
+        "crystallographic_atom_count": crystal.atom_count,
+        "topology_method": (
+            "atom types and connectivity copied from the audited same-DP published "
+            "Tinker oligomer; coordinates replaced by CelluloseForge crystal coordinates"
+        ),
+        "known_limitations": [
+            "only finite cellulose slabs and supported crystallographic fibrils with even "
+            "DP 2 through 10 are supported",
+            "the public source repository has no explicit licence file, so parameters are "
+            "never bundled with CelluloseForge",
+            "the OpenMM interpretation has not yet been compared with a reference Tinker run",
+            "the published beta-(1->4)-D-glucose parameters are transferred without "
+            "refitting to each crystal allomorph",
+            "water, periodic chains, a cellulose III-I fibril and production validation "
+            "are not implemented",
+        ],
+        "outputs": {
+            "amoeba_coordinates": files.xyz.name,
+            "amoeba_parameters": files.parameter.name,
+            "openmm_runner": files.openmm_runner.name,
+        },
+        "geometry_annotations": list(crystal.annotations),
+        "chirality_validation": _validate_polymer_chirality(crystal, args.polymer),
+        "crystallographic_source": {
+            "definition": f"{definition.polymer}/{definition.name}",
+            "citation": definition.citation,
+            "doi": definition.doi,
+        },
+    }
+    if restraints is not None:
+        report["position_restraints"] = {
+            "selected_chain_ids": list(restraints.chain_ids),
+            "selected_layer_ids": list(restraints.layer_ids),
+            "layer_mapping": [
+                {"layer_id": layer_id, "chain_ids": list(chain_ids)}
+                for layer_id, chain_ids in restraints.layer_mapping
+            ],
+            "force_constants_kj_mol_nm2": list(restraints.force_constants),
+            "selection_mode": restraints.selection_mode,
+            "canonical_atom_names": list(restraints.atom_names),
+            "resolved_atom_count": files.restraint_atom_count,
+            "atom_selection": (
+                "all real heavy atoms in each selected chain"
+                if not restraints.atom_names
+                else "named real heavy atoms in each selected chain"
+            ),
+        }
+    (args.output / "build_report.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def _drude_limitations(chain_boundary: str) -> list[str]:
+    """Return the unverified points recorded in every Drude build report."""
+    limitations = [
+        "the native topology has not been compared with a CHARMM-generated PSF",
+        "a finite I-beta slab passes a short NAMD 3.0.3 minimization-and-dynamics "
+        "regression and a 1 ps OpenMM 8.6.1 regression, but no cross-engine energy "
+        "comparison has been performed",
+        "the force field has not been validated for crystalline cellulose",
+    ]
+    if chain_boundary == "periodic":
+        limitations.append(
+            "each chain has three lone pairs on the linkage oxygen that closes the chain "
+            "across the periodic boundary; NAMD 3.0.3 does not image those hosts correctly "
+            "and stops before energy evaluation, while OpenMM virtual sites also ignore "
+            "the periodic image, so no run input is written"
+        )
+    return limitations
 
 
 def _write_glycam_build(  # noqa: PLR0912, PLR0915
@@ -1405,7 +1809,18 @@ def _write_glycam_build(  # noqa: PLR0912, PLR0915
                 parser.error(str(error))
         restraints = _resolve_restraints(args, crystal, parser)
         chain_mapping = None
+        resolved_restraint_atoms = None
         if restraints is not None:
+            try:
+                resolved_restraint_atoms = resolve_mapped_restraint_atoms(
+                    mapped,
+                    restraints.chain_ids,
+                    requested_atom_names=restraints.atom_names,
+                    polymer=args.polymer,
+                    naming="glycam",
+                )
+            except ValueError as error:
+                parser.error(str(error))
             molecule_name = f"{args.polymer.upper()}_CHAIN"
             mapped, chain_mapping = group_mapped_chains(
                 mapped,
@@ -1429,6 +1844,8 @@ def _write_glycam_build(  # noqa: PLR0912, PLR0915
                 restrained_chain_count=len(restraints.chain_ids) if restraints else 0,
                 restraint_force=restraints.force_constants if restraints else None,
                 restraint_define=f"POSRES_{args.polymer.upper()}",
+                restraint_atom_names=restraints.atom_names if restraints else (),
+                polymer=args.polymer,
             )
             if write_gromacs:
                 gro_path, topology_path = written_gro, written_topology
@@ -1521,6 +1938,7 @@ def _write_glycam_build(  # noqa: PLR0912, PLR0915
             "written_topology": written_periodic_bond_validation,
         }
     if restraints is not None:
+        assert resolved_restraint_atoms is not None
         report["position_restraints"] = {
             "define": f"POSRES_{args.polymer.upper()}",
             "selected_chain_ids": list(restraints.chain_ids),
@@ -1530,7 +1948,14 @@ def _write_glycam_build(  # noqa: PLR0912, PLR0915
                 for layer_id, chain_ids in restraints.layer_mapping
             ],
             "force_constants_kj_mol_nm2": list(restraints.force_constants),
-            "atom_selection": "heavy atoms in each selected chain",
+            "selection_mode": restraints.selection_mode,
+            "canonical_atom_names": list(restraints.atom_names),
+            "resolved_atom_count": len(resolved_restraint_atoms.atom_indices),
+            "atom_selection": (
+                "all real heavy atoms in each selected chain"
+                if not restraints.atom_names
+                else "named real heavy atoms in each selected chain"
+            ),
             "chain_mapping": chain_mapping,
         }
     if crystal.allomorph == "II":
@@ -1587,6 +2012,8 @@ def _resolve_restraints(
             chain_ids=args.restrain_chains,
             layer_ids=args.restrain_layers,
             force_constants=args.restraint_force,
+            atom_names=args.restrain_atom_names,
+            polymer=args.polymer,
         )
     except ValueError as error:
         parser.error(str(error))

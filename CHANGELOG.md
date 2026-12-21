@@ -2,6 +2,29 @@
 
 All notable changes to CelluloseForge are documented in this file.
 
+## Unreleased
+
+### Added
+
+- Experimental native CHARMM Drude cellulose construction for finite slabs
+  and fibrils, with NAMD and OpenMM bundles, fail-closed audited stream input,
+  polarizable topology construction, selective restraints, finite-system
+  engine regressions, and matched NAMD–OpenMM polarization-response checks.
+  Periodic chains remain construction-only because periodic reconstruction of
+  boundary-crossing lone-pair sites is unresolved.
+- Experimental AMOEBA cellulose construction for finite slabs and fibrils in
+  OpenMM from a user-supplied, hash-pinned external parameter/topology source.
+  Current evidence covers parameter completeness, OpenMM force construction,
+  finite initial energies, and smoke tests; independent Tinker energy and
+  force-field-accuracy validation remain future work.
+- Documented the anhydrous cellulose I-beta bulk-lattice benchmark for
+  GLYCAM06j-1, CHARMM36, OpenFF Sage, OPLS-AA and OPLS-AA-SEI, including
+  axis-specific and cell-volume deviations from experiment and the benchmark's
+  deliberately narrow interpretation.
+- Canonical atom-name filters for chain/layer position restraints, shared
+  across fixed-charge and polarizable backends with fail-closed per-chain
+  selection checks.
+
 ## 1.4.0 - 2026-11-22
 
 ### Added

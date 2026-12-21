@@ -96,6 +96,30 @@ def test_cli_builds_chitin_charmm36_gromacs_slab(
     assert "WARNING" not in completed.stdout + completed.stderr
 
 
+def test_periodic_named_terminal_restraint_refuses_before_output(tmp_path: Path) -> None:
+    force_field = _force_field()
+    output = tmp_path / "missing_terminal"
+    arguments = _slab_arguments(
+        "beta",
+        "periodic",
+        output,
+        "--charmm-force-field-directory",
+        str(force_field),
+        "--restrain-layers",
+        "1",
+        "--restrain-atom-names",
+        "O1",
+        "--restraint-force",
+        "1000",
+        "1000",
+        "1000",
+    )
+
+    with pytest.raises(SystemExit, match="2"):
+        main(arguments)
+    assert not output.exists()
+
+
 def test_cli_restrained_chitin_uses_posres_chitin(tmp_path: Path) -> None:
     force_field = _force_field()
     output = tmp_path / "restrained"
@@ -107,6 +131,9 @@ def test_cli_restrained_chitin_uses_posres_chitin(tmp_path: Path) -> None:
         str(force_field),
         "--restrain-layers",
         "1",
+        "--restrain-atom-names",
+        "C7",
+        "C8",
         "--restraint-force",
         "1000",
         "1000",
@@ -118,6 +145,9 @@ def test_cli_restrained_chitin_uses_posres_chitin(tmp_path: Path) -> None:
     assert "POSRES_CELLULOSE" not in itp
     report = json.loads((output / "build_report.json").read_text(encoding="utf-8"))
     assert report["position_restraints"]["define"] == "POSRES_CHITIN"
+    assert report["position_restraints"]["selection_mode"] == "named_heavy_atoms"
+    assert report["position_restraints"]["canonical_atom_names"] == ["C7", "C8"]
+    assert report["position_restraints"]["resolved_atom_count"] == 48
 
     gmx = shutil.which("gmx")
     if gmx is None:
