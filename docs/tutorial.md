@@ -233,9 +233,8 @@ directions. Surface simulations should instead use a slab.
 
 ### Interpreting the I-beta bulk-lattice benchmark
 
-CelluloseForge's validation includes an anhydrous periodic cellulose I-beta
-bulk benchmark under a common simulation protocol. The mean deviations from
-the experimental cell are:
+CelluloseForge reports an anhydrous periodic cellulose I-beta bulk benchmark.
+The mean deviations from the experimental cell are:
 
 | Force field | Δa | Δb | Δc | Δγ | Δcell volume |
 |---|---:|---:|---:|---:|---:|
@@ -245,13 +244,24 @@ the experimental cell are:
 | OPLS-AA | +2.28% | -0.74% | +0.56% | +2.67° | +1.44% |
 | OPLS-AA-SEI | +0.21% | -1.16% | +0.30% | +0.44° | -0.75% |
 
-These values validate retention of the anhydrous I-beta bulk lattice only
-under the tested protocol. They are not a universal ranking of the force
-fields and do not validate hydration, mechanics, other allomorphs, slabs,
-fibrils, CHARMM Drude, or AMOEBA. Inspect the axis-specific deviations rather
-than cell volume alone, because changes in different axes can compensate. See
-the [README validation section](../README.md#anhydrous-cellulose-i-beta-bulk-lattice-benchmark)
-for the maintained summary and scope.
+All differences are **simulation minus experiment**. The experimental I-beta
+cell is from Nishiyama, Langan and Chanzy, *J. Am. Chem. Soc.* 2002, 124,
+9074-9082 (doi:10.1021/ja0257319).
+
+Each force field used a 4x4x3 supercell and three replicas: steepest-descent
+minimization; 500 ps unrestrained NVT at 300 K; 2 ns fully anisotropic
+Berendsen relaxation at 300 K and 1 bar; and 100 ns fully anisotropic
+Parrinello--Rahman production in GROMACS. Only production averages were used.
+
+These values are a scoped descriptive benchmark, not a universal ranking.
+The repository contains the prepared-input protocol and an aggregate JSON
+summary, but not the per-replica summaries or trajectories needed to
+independently reproduce the table. The values therefore do not by themselves
+validate hydration, mechanics, other allomorphs, slabs, fibrils, CHARMM Drude,
+or AMOEBA. Inspect axis-specific deviations rather than cell volume alone,
+because changes in different axes can compensate. See the
+[README validation section](../README.md#anhydrous-cellulose-i-beta-bulk-lattice-benchmark)
+for the maintained summary and evidence boundary.
 
 ## 5. Build a finite I-beta `(110)` slab
 

@@ -118,6 +118,21 @@ test. Results are in `results/chitin_glycam_cross_engines.json`.
 - `position_restraint_pme_nvt_1ps.mdp`: deterministic 1 ps, 300 K PME/NVT
   integration test for selectively restrained cellulose chains.
 
+## I-beta bulk-lattice benchmark summary
+
+`npt_bulk_matrix/` records the prepared-input protocol for the anhydrous
+cellulose I-beta benchmark: a 4x4x3 supercell, three velocity seeds,
+minimization, 500 ps NVT, 2 ns anisotropic Berendsen relaxation, and 100 ns
+anisotropic Parrinello--Rahman production in GROMACS. The reported aggregate
+lattice deviations are stored in
+`results/ibeta_bulk_lattice_summary.json`.
+
+This JSON is registered as a reference, not release evidence. The repository
+does not contain the per-replica summaries or trajectories needed to recompute
+the aggregate values independently. The README, tutorial and manuscript must
+therefore describe it as a scoped descriptive benchmark rather than a
+universal force-field validation or ranking.
+
 ## GLYCAM06j-1 and CHARMM36 force-field matrix
 
 `validate_force_field_matrix.py` provides one reproducible validation matrix

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "title": "Anhydrous cellulose I-beta bulk-lattice benchmark summary",
+  "status": "reported aggregate; not independently reproducible from this repository",
+  "difference_sign_convention": "simulation minus experiment",
+  "experimental_reference": "Nishiyama, Y.; Langan, P.; Chanzy, H. J. Am. Chem. Soc. 2002, 124, 9074-9082. doi:10.1021/ja0257319",
+  "scope": {
+    "polymer": "cellulose",
+    "allomorph": "I-beta",
+    "shape": "periodic bulk",
+    "supercell": [4, 4, 3],
+    "engine": "GROMACS",
+    "temperature_k": 300.0,
+    "pressure_bar": 1.0
+  },
+  "protocol": {
+    "replicas": 3,
+    "velocity_seeds": [17011, 27011, 37011],
+    "stages": [
+      "steepest-descent minimization",
+      "500 ps unrestrained NVT",
+      "2 ns fully anisotropic Berendsen relaxation",
+      "100 ns fully anisotropic Parrinello-Rahman production"
+    ],
+    "reported_interval": "production only",
+    "prepared_inputs": "validation/npt_bulk_matrix"
+  },
+  "evidence_boundary": {
+    "aggregate_values_distributed": true,
+    "per_replica_summaries_distributed": false,
+    "trajectories_distributed": false,
+    "independently_recomputable_from_repository": false,
+    "interpretation": "Scoped descriptive benchmark; not release validation evidence or a universal force-field ranking."
+  },
+  "results": [
+    {"force_field": "GLYCAM06j-1", "delta_a_percent": -2.08, "delta_b_percent": 0.22, "delta_c_percent": 3.88, "delta_gamma_degree": 0.70, "delta_volume_percent": 1.80},
+    {"force_field": "CHARMM36", "delta_a_percent": 1.43, "delta_b_percent": 1.59, "delta_c_percent": 0.67, "delta_gamma_degree": 1.72, "delta_volume_percent": 3.33},
+    {"force_field": "OpenFF Sage 2.3", "delta_a_percent": -0.68, "delta_b_percent": -1.38, "delta_c_percent": 1.71, "delta_gamma_degree": 0.26, "delta_volume_percent": -0.43},
+    {"force_field": "OPLS-AA", "delta_a_percent": 2.28, "delta_b_percent": -0.74, "delta_c_percent": 0.56, "delta_gamma_degree": 2.67, "delta_volume_percent": 1.44},
+    {"force_field": "OPLS-AA-SEI", "delta_a_percent": 0.21, "delta_b_percent": -1.16, "delta_c_percent": 0.30, "delta_gamma_degree": 0.44, "delta_volume_percent": -0.75}
+  ]
+}

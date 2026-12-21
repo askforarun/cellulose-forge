@@ -23,21 +23,21 @@
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
 Mannan I crystals, chain-parallel surface slabs, and literature-defined
-fibrils. Its non-polarizable backends are GLYCAM06j-1 and CHARMM36, plus
-experimental OpenFF Sage 2.3, OPLS-AA and OPLS-AA-SEI. Experimental
-polarizable backends provide CHARMM Drude and AMOEBA cellulose models within
-the narrower scopes documented below. CelluloseForge writes engine-native
+fibrils. Its non-polarizable backends are GLYCAM06j-1, CHARMM36, OpenFF Sage
+2.3, OPLS-AA and OPLS-AA-SEI. Polarizable backends provide CHARMM Drude and
+AMOEBA cellulose models within the narrower scopes documented below.
+CelluloseForge writes engine-native
 inputs and, where a reference route exists, checks that engines evaluate the
 **same energy function** for the same model.
 
 > [!NOTE]
-> ## New on `main`: experimental polarizable cellulose
+> ## New on `main`: polarizable cellulose
 >
 > Finite native-cellulose systems can now be constructed with CHARMM Drude for
 > NAMD or OpenMM and with AMOEBA for OpenMM. Drude has matched finite-system
 > NAMD–OpenMM polarization-response checks; AMOEBA currently has construction
-> and OpenMM smoke-test evidence only. Both remain experimental, require
-> user-supplied audited parameter sources, and do not yet provide runnable
+> and OpenMM smoke-test evidence only. Both require user-supplied audited
+> parameter sources and do not yet provide runnable
 > periodic cellulose chains.
 
 > [!IMPORTANT]
@@ -61,9 +61,9 @@ inputs and, where a reference route exists, checks that engines evaluate the
 
 | | |
 |---|---|
-| 🔬 **The experimental crystal, exactly** | Cellulose I-alpha, I-beta, II and III-I, and alpha- and beta-chitin, built from primary diffraction data with full triclinic symmetry. The configuration of every stereocentre is checked on every build. |
+| 🔬 **Diffraction-derived crystals** | Cellulose I-alpha, I-beta, II and III-I, and alpha- and beta-chitin, built from primary diffraction data with full triclinic symmetry. The configuration of every stereocentre is checked on every build. |
 | 🧱 **Any crystalline geometry** | Periodic bulk crystals, chain-parallel slabs from signed Miller indices, 36-chain fibrils, and I-beta 18- and 24-chain presets and custom row profiles. Chains can be finite or covalently periodic. |
-| ⚙️ **Fixed-charge and polarizable models** | GLYCAM06j-1 (via AmberTools) and CHARMM36 (read directly, no VMD or `psfgen`), plus experimental OpenFF Sage 2.3, OPLS-AA and OPLS-AA-SEI. Experimental CHARMM Drude and AMOEBA backends cover finite native-cellulose systems within explicitly gated scopes. |
+| ⚙️ **Fixed-charge and polarizable models** | GLYCAM06j-1 (via AmberTools) and CHARMM36 (read directly, no VMD or `psfgen`), plus OpenFF Sage 2.3, OPLS-AA and OPLS-AA-SEI. CHARMM Drude and AMOEBA backends cover finite native-cellulose systems within explicitly gated scopes. |
 | 🖥️ **Five engines** | GROMACS, OpenMM, LAMMPS, NAMD and Amber, with engine-appropriate starting run inputs. NAMD is available for CHARMM36; Amber is available for finite GLYCAM chains. |
 | ✅ **Verified, not just converted** | Topologies are compared with independent reference tools, and energies term by term across engines, down to 10⁻⁶ ([details](#-cross-engine-validation-one-model-one-energy)). |
 | 🔁 **Reproducible by design** | Deterministic chain and residue numbering, byte-identical rebuilds, and a machine-readable build report. Every validation result records the commit and software versions that produced it. |
@@ -95,9 +95,9 @@ flowchart LR
 | GLYCAM06j-1, CHARMM36 (cellulose) | OpenMM vs GROMACS | Periodic slabs of all four allomorphs, a finite I-beta slab, and an I-beta bulk crystal | Bonded and 1-4: ≤ 8 × 10⁻⁶ relative · total nonbonded: ≤ 1.3 × 10⁻⁴ |
 | CHARMM36 (cellulose) | LAMMPS vs GROMACS and OpenMM | I-beta, I-alpha, II slabs | Total ≤ 2.7 × 10⁻⁵ after three documented LAMMPS conventions · bonded and 1-4 within 0.2 kJ/mol |
 | CHARMM36 (chitin) | OpenMM and LAMMPS vs GROMACS | Alpha and beta, finite and periodic (1 0 0) slabs | Bonded within 0.03 kJ/mol · nonbonded totals within 0.7 kJ/mol |
-| OPLS-AA, OPLS-AA-SEI *(experimental)* | OpenMM and LAMMPS vs **double-precision** GROMACS | 36 systems: slabs, bulk crystals and fibrils of every allomorph | Bonded, pair and Lennard-Jones terms ≤ 10⁻⁶ · Coulomb and totals ≤ 3 × 10⁻⁶ |
-| OpenFF Sage 2.3 *(experimental)* | OpenMM vs GROMACS | Slabs, bulk crystals and fibrils of every supported allomorph | Within the documented mixed-precision criterion, max(10⁻⁵, 4 ε₃₂ √N) |
-| CHARMM Drude *(experimental)* | OpenMM vs NAMD | Finite I-beta (110), I-beta (100) and cellulose II (110) slabs at matched 0.01 and 0.02 Å Drude displacements | Spring/anisotropy response ≤ 2.5 × 10⁻⁵ relative · total polarization response 3.9 × 10⁻⁵ to 2.5 × 10⁻⁴ relative |
+| OPLS-AA, OPLS-AA-SEI | OpenMM and LAMMPS vs **double-precision** GROMACS | 36 systems: slabs, bulk crystals and fibrils of every allomorph | Bonded, pair and Lennard-Jones terms ≤ 10⁻⁶ · Coulomb and totals ≤ 3 × 10⁻⁶ |
+| OpenFF Sage 2.3 | OpenMM vs GROMACS | Slabs, bulk crystals and fibrils of every supported allomorph | Within the documented mixed-precision criterion, max(10⁻⁵, 4 ε₃₂ √N) |
+| CHARMM Drude | OpenMM vs NAMD | Finite I-beta (110), I-beta (100) and cellulose II (110) slabs at matched 0.01 and 0.02 Å Drude displacements | Spring/anisotropy response ≤ 2.5 × 10⁻⁵ relative · total polarization response 3.9 × 10⁻⁵ to 2.5 × 10⁻⁴ relative |
 
 **What the comparisons caught.** Files that "just work" would have hidden each
 of these:
@@ -126,22 +126,22 @@ of these:
 | Structure | Polymers and allomorphs | Force-field output |
 |---|---|---|
 | Unit cell | Cellulose I-alpha, I-beta, II, III-I; alpha- and beta-chitin; Mannan I | Coordinate-only: a single cell is narrower than twice any force-field cutoff, so use a periodic bulk crystal for force-field output |
-| Periodic bulk | Cellulose I-alpha, I-beta, II, III-I; alpha- and beta-chitin; Mannan I | GLYCAM06j-1 and CHARMM36 (cellulose and chitin), plus experimental OpenFF Sage, OPLS-AA and OPLS-AA-SEI (cellulose); coordinate-only (Mannan I) |
-| Slab | Chain-parallel faces of the four cellulose allomorphs and of alpha- and beta-chitin | GLYCAM06j-1 and CHARMM36 (cellulose and chitin), plus experimental OpenFF Sage, OPLS-AA and OPLS-AA-SEI (cellulose); experimental AMOEBA for finite cellulose slabs |
-| 36-chain fibril | Cellulose I-alpha, I-beta, II | GLYCAM06j-1, CHARMM36 and experimental OpenFF Sage, OPLS-AA and OPLS-AA-SEI; experimental AMOEBA for finite chains |
-| 18- and 24-chain fibril, custom profiles (`main`) | Cellulose I-beta | GLYCAM06j-1, CHARMM36 and experimental OpenFF Sage, OPLS-AA and OPLS-AA-SEI; experimental AMOEBA for finite chains |
+| Periodic bulk | Cellulose I-alpha, I-beta, II, III-I; alpha- and beta-chitin; Mannan I | GLYCAM06j-1 and CHARMM36 (cellulose and chitin), plus OpenFF Sage, OPLS-AA and OPLS-AA-SEI (cellulose); coordinate-only (Mannan I) |
+| Slab | Chain-parallel faces of the four cellulose allomorphs and of alpha- and beta-chitin | GLYCAM06j-1 and CHARMM36 (cellulose and chitin), plus OpenFF Sage, OPLS-AA and OPLS-AA-SEI (cellulose); AMOEBA for finite cellulose slabs |
+| 36-chain fibril | Cellulose I-alpha, I-beta, II | GLYCAM06j-1, CHARMM36, OpenFF Sage, OPLS-AA and OPLS-AA-SEI; AMOEBA for finite chains |
+| 18- and 24-chain fibril, custom profiles (`main`) | Cellulose I-beta | GLYCAM06j-1, CHARMM36, OpenFF Sage, OPLS-AA and OPLS-AA-SEI; AMOEBA for finite chains |
 
 Simulation engines by force field and chain boundary:
 
-| Engine | GLYCAM06j-1 | CHARMM36 | OpenFF Sage (experimental) | OPLS-AA, OPLS-AA-SEI (experimental) | Status |
+| Engine | GLYCAM06j-1 | CHARMM36 | OpenFF Sage | OPLS-AA, OPLS-AA-SEI | Status |
 |---|---|---|---|---|---|
 | GROMACS | Finite and periodic | Finite and periodic | Finite and periodic | Finite and periodic | Released |
 | OpenMM | Finite and periodic | Finite and periodic | Finite and periodic | Finite and periodic | Released (1.2.0) |
-| LAMMPS | Finite and periodic | Finite and periodic | Not available | Finite and periodic | Experimental (1.2.0) |
+| LAMMPS | Finite and periodic | Finite and periodic | Not available | Finite and periodic | Validated implementation |
 | NAMD | Not available | Finite and periodic | Not available | Not available | Validated on `main` |
 | Amber | Finite only | Not available | Not available | Not available | Released (1.2.0) |
 
-The experimental polarizable backends have narrower engine support:
+The polarizable backends have narrower engine support:
 
 | Polarizable backend | Runnable output | Current validation boundary |
 |---|---|---|
@@ -219,7 +219,7 @@ CelluloseForge reads the official GROMACS CHARMM36 files directly.
   through OpenMM) requires the `openmm` Python package.
 - OPLS-AA and OPLS-AA-SEI need no extra packages for GROMACS and LAMMPS
   output; their OpenMM output needs `openmm`.
-- Experimental OpenFF Sage builds require the separate conda environment in
+- OpenFF Sage builds require the separate conda environment in
   `environment-openff.yml` (OpenFF Toolkit, Interchange, NAGL and OpenMM).
   AmberTools is not required.
 
@@ -346,7 +346,7 @@ Set `CELLULOSE_FORGE_DATA_DIR` before installation if the default
 this installed release automatically; `--charmm-force-field-directory` is only
 needed to override discovery deliberately.
 
-### Install the experimental OpenFF Sage environment
+### Install the OpenFF Sage environment
 
 ```bash
 conda env create -f environment-openff.yml
@@ -623,7 +623,7 @@ cellulose-forge build --polymer chitin --allomorph beta --shape slab \
   --output beta_chitin_glycam
 ```
 
-Native Amber output remains finite-chain-only. Experimental OpenFF Sage output
+Native Amber output remains finite-chain-only. OpenFF Sage output
 is available for anhydrous alpha/beta periodic bulk crystals and finite or
 periodic slabs in GROMACS and OpenMM; chitin fibrils remain unavailable.
 
@@ -686,8 +686,8 @@ by class (HO3, HO2, HO6) so that equivalent hydroxyls are treated identically:
 HO3 takes the intrachain O3-H...O5 bond present in every cellulose allomorph,
 while HO2 and HO6 use the chain-specific acceptors identified by neutron
 diffraction: O2o-H...O6o, O6o-H...O6c, O2c-H...O2o and O6c-H...O2c. The
-experimental heavy-atom
-coordinates remain unchanged; minimize before dynamics. Origin and center
+diffraction-derived heavy-atom coordinates remain unchanged; minimize before
+dynamics. Origin and center
 chains are mapped in opposite residue directions to preserve the allomorph's
 antiparallel connectivity. This construction is recorded in
 `build_report.json`.
@@ -755,7 +755,7 @@ the [full tutorial](docs/tutorial.md#11-generate-charmm36gromacs-systems) for
 finite and periodic examples and [`docs/charmm36.md`](docs/charmm36.md) for
 the implementation.
 
-### Experimental AMOEBA
+### AMOEBA
 
 CelluloseForge can construct dry, finite slabs of cellulose I-beta, II and
 III-I, plus the supported I-alpha, I-beta and II fibrils, with the
@@ -765,7 +765,7 @@ the audited parameter file through its `TinkerFiles` interface; this does not
 constitute support for the Tinker MD engine. The generated OpenMM smoke run is
 NVT so that pressure coupling cannot collapse the vacuum around a slab or
 fibril. Parameters are transferred without refitting across allomorphs, so this
-experimental construction support does not establish force-field accuracy or
+construction and execution support does not establish force-field accuracy or
 relative crystal stability.
 
 I-alpha slabs are temporarily refused because the shared slab builder can
@@ -794,10 +794,10 @@ cellulose-forge build \
 ```
 
 The output contains `structure.xyz`, a local copy of the user-supplied cleaned
-parameter file, `build_report.json`, and `run_amoeba_openmm.py`. This is an
-experimental construction
-milestone: periodic chains, water, a III-I fibril, force-field accuracy and
-Tinker-versus-OpenMM energy agreement remain outside the validated scope. See
+parameter file, `build_report.json`, and `run_amoeba_openmm.py`. This is a
+validated finite-chain construction and OpenMM execution scope. Periodic
+chains, water, a III-I fibril, general force-field accuracy and
+Tinker-versus-OpenMM energy agreement remain outside that scope. See
 [`ADR 0009`](docs/decisions/0009-polarizable-amoeba.md).
 
 The OpenMM runner disables the isotropic vdW long-range correction because
@@ -808,9 +808,9 @@ AMOEBA restraints use `--restrain-chains` or `--restrain-layers` together with
 heavy atoms of the selected chains by default. The optional canonical-name
 filter and independent Cartesian force constants are supported.
 
-### Experimental OpenFF Sage
+### OpenFF Sage
 
-CelluloseForge includes an optional, experimental OpenFF Sage 2.3 backend for
+CelluloseForge includes an optional OpenFF Sage 2.3 backend for
 finite and periodic cellulose slabs and fibrils, periodic cellulose bulk
 crystals, and anhydrous alpha/beta-chitin slabs and periodic bulk crystals,
 with GROMACS and OpenMM output in the same layout as GLYCAM and CHARMM36. It
@@ -831,7 +831,7 @@ Chitin fibrils, mannan, Amber, LAMMPS, unit cells, finite bulk crystals, and
 position restraints are rejected for OpenFF. See [`docs/openff.md`](docs/openff.md) for
 the precise scope.
 
-### Experimental OPLS-AA and OPLS-AA-SEI
+### OPLS-AA and OPLS-AA-SEI
 
 `--force-field opls-aa` applies the OPLS-AA carbohydrate parameters of Damm et
 al. (1997) and `--force-field opls-aa-sei` the OPLS-AA-SEI refinement of Kony
@@ -994,7 +994,7 @@ Cellulose II requires one additional reconstruction step: its diffraction
 definition omits HO2, HO3, and HO6. Finite chemically complete output models
 those three hydroxyl hydrogens on every residue using the documented shared
 hydrogen-placement procedure. The build report lists these generated atoms;
-they are not experimental coordinates.
+they are modelled coordinates, not diffraction-derived coordinates.
 
 When physical slab dimensions are requested, the report records both the
 requested and realized dimensions in `geometry_annotations`. The reported DP
@@ -1038,7 +1038,7 @@ move molecules rigidly, so periodic chains are run with the chain axis fixed;
 use GROMACS for fully anisotropic NPT of periodic crystals. See
 [`docs/openmm.md`](docs/openmm.md).
 
-Experimental LAMMPS output (`--md-engine lammps`) writes `system.data` and
+LAMMPS output (`--md-engine lammps`) writes `system.data` and
 `in.cellulose`; generation uses OpenMM as a topology parser but does not
 require GROMACS. The generated input performs a `run 0` energy check, not a
 production simulation. Position restraints are not yet implemented. See
@@ -1102,7 +1102,7 @@ cellulose-forge build --allomorph ALLOMORPH --shape SHAPE [OPTIONS] --output PAT
 | `--padding-y` | angstrom | Total fibril padding in its second transverse direction (Cartesian z); overrides `--vacuum` |
 | `--padding-longitudinal` | angstrom | Total chain-axis padding; periodic chains require zero |
 | `--padding-z` | angstrom | Deprecated alias for `--padding-longitudinal` |
-| `--force-field` | `none`, `glycam`, `charmm36`, `openff`, `opls-aa`, `opls-aa-sei` | Coordinate-only construction or molecular-mechanics parameter set; `openff`, `opls-aa` and `opls-aa-sei` are experimental |
+| `--force-field` | `none`, `glycam`, `charmm36`, `openff`, `opls-aa`, `opls-aa-sei` | Coordinate-only construction or molecular-mechanics parameter set; support boundaries differ by polymer, shape and engine |
 | `--md-engine` | `gromacs`, `amber`, `openmm`, `lammps` | Target engine; repeat for multiple outputs |
 | `--topology-format` | `gromacs`, `amber`, `both` | Deprecated compatibility alias for GLYCAM builds |
 | `--tleap-executable` | executable path | `tleap` used for GLYCAM builds |
@@ -1187,15 +1187,15 @@ Most validation establishes that CelluloseForge builds each force-field model
 correctly and that the generated systems run. The scoped I-beta bulk benchmark
 below additionally assesses lattice retention; it does not establish broader
 structural or mechanical accuracy, which requires longer simulations and more
-experimental observables. Scripts are in
+measured observables. Scripts are in
 [`validation/`](validation/) and results in
 [`validation/results/`](validation/results/); results files record the
 CelluloseForge commit and software versions used.
 
 ### Anhydrous cellulose I-beta bulk-lattice benchmark
 
-An anhydrous periodic cellulose I-beta bulk matrix retained the experimental
-lattice with modest mean deviations for every tested force field:
+An anhydrous periodic cellulose I-beta bulk matrix produced the following
+reported mean deviations from the diffraction reference lattice:
 
 | Force field | Δa | Δb | Δc | Δγ | Δcell volume |
 |---|---:|---:|---:|---:|---:|
@@ -1205,10 +1205,25 @@ lattice with modest mean deviations for every tested force field:
 | OPLS-AA | +2.28% | -0.74% | +0.56% | +2.67° | +1.44% |
 | OPLS-AA-SEI | +0.21% | -1.16% | +0.30% | +0.44° | -0.75% |
 
-This benchmark validates retention of the anhydrous I-beta bulk lattice under
-the tested protocol. It is not a universal ranking of the force fields and
-does not by itself validate hydration, mechanics, other allomorphs, slabs, or
-fibrils. Axis-specific deviations are reported because cell-volume agreement
+All differences use the sign convention **simulation minus experiment**. The
+reference I-beta cell is from Nishiyama, Langan and Chanzy, *J. Am. Chem.
+Soc.* 2002, 124, 9074-9082 (doi:10.1021/ja0257319).
+
+Every case used a 4x4x3 I-beta supercell and three replicas (velocity seeds
+17011, 27011, and 37011): steepest-descent minimization, 500 ps unrestrained
+NVT at 300 K, 2 ns fully anisotropic Berendsen relaxation at 300 K and 1 bar,
+and 100 ns fully anisotropic Parrinello--Rahman production in GROMACS. Only
+production averages were used. Prepared inputs and the protocol are documented
+in [`validation/npt_bulk_matrix/`](validation/npt_bulk_matrix/); the aggregate
+values and their evidence limitation are recorded in
+[`validation/results/ibeta_bulk_lattice_summary.json`](validation/results/ibeta_bulk_lattice_summary.json).
+
+The table is a scoped, descriptive benchmark, not a universal force-field
+ranking. The underlying per-replica summaries and trajectories are not
+distributed in this repository, so the aggregate values cannot yet serve as
+independently reproducible validation evidence. They do not validate
+hydration, mechanics, other allomorphs, slabs, fibrils, CHARMM Drude, or
+AMOEBA. Axis-specific deviations are reported because cell-volume agreement
 can conceal compensating changes in individual lattice parameters.
 
 ### Crystallography and stereochemistry
@@ -1291,10 +1306,10 @@ can conceal compensating changes in individual lattice parameters.
   residue count, total charge, and box, and complete a `sander` minimization
   ([`docs/amber.md`](docs/amber.md)).
 
-### Experimental OpenFF Sage
+### OpenFF Sage
 
-Model construction is validated in
-[`validation/OPENFF_EXPERIMENTAL_REPORT.md`](validation/OPENFF_EXPERIMENTAL_REPORT.md):
+Model construction is validated by the OpenFF validators and the provenance-
+bearing results under [`validation/results/`](validation/results/):
 
 - the molecular graph matches PubChem stereochemistry, and every C1--C5 centre
   is checked by signed parity at build time, with inversion and mirror
@@ -1311,7 +1326,7 @@ Energies are accepted within an empirical mixed-precision criterion,
 (`measure_openff_mixed_precision.py`). These checks do not establish the
 accuracy of OpenFF Sage for crystalline cellulose or chitin.
 
-### Experimental OPLS-AA and OPLS-AA-SEI
+### OPLS-AA and OPLS-AA-SEI
 
 [`validation/validate_opls_cellulose.py`](validation/validate_opls_cellulose.py)
 covers finite and periodic slabs and 36-chain fibrils and periodic bulk
@@ -1395,21 +1410,21 @@ crystalline cellulose.
 **`OpenFF Sage support requires the optional OpenFF environment`**
 : Create and activate `environment-openff.yml`.
 
-**`experimental OpenFF supports --md-engine gromacs and openmm only`**
+**`OpenFF supports --md-engine gromacs and openmm only`**
 : OpenFF covers cellulose slabs, fibrils, and periodic bulk crystals plus
   anhydrous alpha/beta-chitin slabs and periodic bulk crystals. Use GLYCAM06
   or CHARMM36 for other combinations.
 
-**`experimental OPLS-AA support is limited to cellulose` / `experimental OPLS-AA and OPLS-AA-SEI support --md-engine gromacs, openmm, and lammps`**
+**`OPLS-AA support is limited to cellulose` / `OPLS-AA and OPLS-AA-SEI support --md-engine gromacs, openmm, and lammps`**
 : OPLS-AA and OPLS-AA-SEI cover cellulose slabs, fibrils, and periodic bulk
   crystals with GROMACS, OpenMM or LAMMPS output (no Amber, no restraints).
 
 **`mannan force-field output is not implemented; use --force-field none`**
 : Mannan I is coordinate-only.
 
-**`chitin supports --force-field none, charmm36, glycam, or experimental openff`**
+**`chitin supports --force-field none, charmm36, glycam, or openff`**
 : GLYCAM chitin supports GROMACS, OpenMM and LAMMPS, plus finite-chain Amber
-  output. CHARMM36 supports GROMACS, OpenMM and LAMMPS. Experimental OpenFF
+  output. CHARMM36 supports GROMACS, OpenMM and LAMMPS. OpenFF
   supports GROMACS and OpenMM for anhydrous bulk crystals and slabs.
 
 **`... requires an even degree of polymerization`**

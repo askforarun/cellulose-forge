@@ -32,6 +32,7 @@
     "charmm36_reference.json": {"role": "reference", "validator": "validation/validate_charmm36_reference.py"},
     "high_throughput_coordinate_matrix.json": {"role": "evidence", "validator": "validation/benchmark_coordinate_matrix.py"},
     "ibeta_110_lattice_validation.json": {"role": "reference", "validator": null},
+    "ibeta_bulk_lattice_summary.json": {"role": "reference", "validator": null},
     "position_restraint_validation.json": {"role": "reference", "validator": null},
 
     "openff_cellodextrin_dp2_charged.json": {"role": "reference", "validator": "validation/probe_openff_cellobiose.py"},
