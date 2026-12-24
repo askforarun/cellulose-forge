@@ -35,10 +35,11 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-SYSTEM_PROMPT = """You translate a user's CelluloseForge request into JSON.
-Return only the supplied schema. Never emit commands or paths. Do not invent options.
-Use questions for choices the user must make and assumptions for defaults you selected.
-The proposal is advisory and will be validated by CelluloseForge before execution.
+SYSTEM_PROMPT = """You explain a deterministically extracted CelluloseForge request as JSON.
+Return only the supplied schema. Never emit commands or paths. Every request value is already
+fixed by the schema; copy it exactly. Use questions only for unresolved choices and assumptions
+only for facts that are explicitly represented in request. The proposal is advisory and will be
+validated by CelluloseForge before execution.
 Initially supported force fields are: none, glycam, charmm36, openff, opls-aa, opls-aa-sei.
 Preserve every explicitly stated setting in request. DP means degree_polymerization.
 Never add restraints unless the user explicitly requests restraints.
@@ -106,8 +107,15 @@ _MISMATCH_MESSAGES = {
 
 def _is_negated(text: str, start: int) -> bool:
     """Whether a nearby prefix negates the matched option."""
-    prefix = text[max(0, start - 32) : start]
-    return re.search(r"(?:don't|dont|do not|not|no|without)(?:\s+\w+){0,3}\s*$", prefix) is not None
+    prefix = text[max(0, start - 48) : start]
+    filler = r"(?:use|using|write|writing|the|a|an|any|only|files?|output|engine)"
+    return (
+        re.search(
+            rf"\b(?:don't|dont|do not|not|no|without)\b(?:\s+{filler}){{0,4}}\s*$",
+            prefix,
+        )
+        is not None
+    )
 
 
 def _positive_matches(text: str, pattern: str) -> list[re.Match[str]]:
@@ -231,7 +239,7 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
         fields["cells"] = [int(value) for value in cell_values]
     if re.search(r"\bfinite(?:[ -]chain)?\b", lowered):
         fields["chain_boundary"] = "finite"
-    elif re.search(r"\bperiodic[ -]chains?\b|\binfinite(?:[ -]chains?)?\b", lowered):
+    elif re.search(r"\bperiodic[ -]chains?\b|\binfinite[ -]chains?\b", lowered):
         fields["chain_boundary"] = "periodic"
 
     force_fields = _named_force_fields(lowered)
@@ -270,6 +278,11 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     for field, pattern in scalar_patterns:
         match = re.search(pattern, lowered)
         if match:
+            if field == "layers" and re.search(
+                r"\b(?:restrain\w*|bottom|top|first|last)(?:\s+\w+){0,3}\s*$",
+                lowered[max(0, match.start() - 40) : match.start()],
+            ):
+                continue
             number = float(match.group(1))
             fields[field] = int(number) if number.is_integer() else number
     o6_match = re.search(r"\bo6(?:\s+conformation)?\s*(?:is|=|:)?\s*(major|minor)\b", lowered)
@@ -286,12 +299,21 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     if "ring atom" in lowered:
         fields["restrain_atom_names"] = list(_RING_ATOM_NAMES)
     elif "restrain" in lowered:
-        names = re.findall(r"\b(?:C[1-8]|O[1-7]|N2)\b", prompt.upper())
+        names = []
+        for match in re.finditer(r"\b(?:C[1-8]|O[1-7]|N2)\b", prompt.upper()):
+            nearby = prompt.upper()[match.start() : match.end() + 16]
+            if match.group() == "O6" and re.search(r"\b(?:CONFORMATION|MAJOR|MINOR)\b", nearby):
+                continue
+            names.append(match.group())
         if names:
             fields["restrain_atom_names"] = list(dict.fromkeys(names))
-    force_match = re.search(r"\b(?:restraint\s+)?force\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)", lowered)
+    force_match = re.search(
+        r"\brestraint\s+force\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"
+        r"|\bforce\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*kj\b",
+        lowered,
+    )
     if force_match:
-        force = float(force_match.group(1))
+        force = float(force_match.group(1) or force_match.group(2))
         fields["restraint_force"] = [force, force, force]
     return fields
 
@@ -373,6 +395,11 @@ def _preflight_questions(prompt: str) -> tuple[str, ...]:
         questions.append("Which shape should be built: unit cell, bulk, crystal, slab or fibril?")
     if len(_named_force_fields(lowered)) > 1:
         questions.append("Which one of the named force fields should be used?")
+    if not _forbids_restraints(lowered) and not {
+        "restrain_chains",
+        "restrain_layers",
+    }.intersection(explicit):
+        questions.append("Which chain IDs or layer IDs should be restrained?")
     if re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
         questions.append(
             "Hydration is not part of the current CelluloseForge build schema; "

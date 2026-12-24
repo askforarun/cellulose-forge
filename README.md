@@ -1506,10 +1506,11 @@ the measured token budgets.
 ### Local AI build assistant
 
 `cellulose-forge-assistant` can translate a natural-language request into a
-reviewable build proposal using a local Ollama model. It never runs a build,
-chooses an output path or overwrites files. Explicit scientific choices are
-pinned and checked again after generation; unsupported or underspecified
-requests are refused or returned with questions.
+reviewable build proposal using deterministic request extraction plus a local
+Ollama model for explanations. It never runs a build, chooses an output path
+or overwrites files. Explicit scientific choices are pinned and checked again
+after generation; unsupported or underspecified requests are refused or
+returned with questions.
 
 ```bash
 ollama pull qwen3:8b

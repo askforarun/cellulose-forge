@@ -1,8 +1,11 @@
 # Local AI build assistant
 
-CelluloseForge includes a proposal-only natural-language assistant. It asks a
-local [Ollama](https://ollama.com/) model to fill the same typed build schema
-used by the MCP server, validates the result, and prints JSON for review.
+CelluloseForge includes a proposal-only natural-language assistant. Scientific
+request fields are extracted deterministically from explicit phrases and
+pinned in the same typed build schema used by the MCP server. A local
+[Ollama](https://ollama.com/) model can explain that fixed request and phrase
+remaining questions, after which CelluloseForge validates the result and
+prints JSON for review.
 It does **not** construct a system, run an engine, choose an output directory
 or overwrite a file.
 

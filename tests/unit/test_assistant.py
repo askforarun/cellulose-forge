@@ -378,3 +378,79 @@ def test_multiple_positive_force_fields_require_a_question_without_model_call(
 
     assert "force_field" not in result.request
     assert any("Which one" in question for question in result.questions)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected", "absent"),
+    [
+        (
+            "I-beta slab DP 12 with no restraints using CHARMM36 for GROMACS",
+            {"force_field": "charmm36", "engines": ["gromacs"]},
+            set(),
+        ),
+        (
+            "I-beta slab DP 12 without restraints in CHARMM36 for GROMACS",
+            {"force_field": "charmm36", "engines": ["gromacs"]},
+            set(),
+        ),
+        (
+            "I-beta slab DP 12, CHARMM36, O6 minor, restrain layers 1 and 2",
+            {
+                "o6_conformation": "minor",
+                "restrain_layers": [1, 2],
+                "force_field": "charmm36",
+            },
+            {"restrain_atom_names"},
+        ),
+        (
+            "I-beta slab DP 12 with CHARMM36, restrain the bottom 2 layers",
+            {"force_field": "charmm36"},
+            {"layers", "restrain_layers"},
+        ),
+        (
+            "a cellulose I-beta nano slab 110 for GROMACS with CHARMM36",
+            {"engines": ["gromacs"], "force_field": "charmm36", "face": [1, 1, 0]},
+            set(),
+        ),
+    ],
+)
+def test_regression_phrasings_are_not_silently_misread(
+    prompt: str, expected: dict[str, Any], absent: set[str]
+) -> None:
+    fields = assistant._explicit_prompt_fields(prompt)
+    for field, value in expected.items():
+        assert fields[field] == value
+    assert absent.isdisjoint(fields)
+
+
+def test_unresolved_restraint_selector_returns_question_without_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama(
+        "I-beta slab DP 12 with CHARMM36, restrain the bottom 2 layers"
+    )
+
+    assert "layers" not in result.request
+    assert "restrain_layers" not in result.request
+    assert any("Which chain IDs or layer IDs" in question for question in result.questions)
+
+
+def test_infinite_slab_does_not_mean_periodic_chains() -> None:
+    fields = assistant._explicit_prompt_fields("Build an infinite I-beta slab")
+    assert "chain_boundary" not in fields
+
+
+def test_restraint_force_requires_context() -> None:
+    assert "restraint_force" not in assistant._explicit_prompt_fields(
+        "I-beta slab with force 500 but no restraints"
+    )
+    fields = assistant._explicit_prompt_fields(
+        "I-beta slab, restrain layer 1 with force 500 kJ/mol/nm2"
+    )
+    assert fields["restraint_force"] == [500.0, 500.0, 500.0]
