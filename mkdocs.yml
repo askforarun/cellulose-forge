@@ -6,6 +6,7 @@ theme:
 nav:
   - Home: index.md
   - Tutorial: tutorial.md
+  - Local AI assistant: assistant.md
   - MCP server: mcp.md
   - Governance: governance.md
   - Support: support.md

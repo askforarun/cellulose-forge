@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from cellulose_forge.doctor import DiagnosticCheck
-from cellulose_forge.mcp_server import core
+from cellulose_forge.mcp_server import core, schemas
 from cellulose_forge.mcp_server.core import (
     CelluloseForgeMCP,
     RunResult,
@@ -170,6 +170,38 @@ def test_unknown_arguments_and_wrong_types_are_refused(tmp_path: Path) -> None:
         assert response.structured["status"] == "refused"
         assert text in response.structured["message"]
         _within(response, "error")
+
+
+def test_atom_names_cannot_inject_command_line_flags(tmp_path: Path) -> None:
+    runner = FakeRunner("charmm36_gromacs_openmm")
+    server = _server(tmp_path, runner)
+    base = {"allomorph": "I-beta", "shape": "slab", "restrain_layers": [1]}
+    for names in (
+        ["C1", "--openmm-python", "/evil/python"],
+        ["C1", "-x"],
+        ["../x"],
+        ["/etc/passwd"],
+    ):
+        response = server.call("build", {**base, "restrain_atom_names": names})
+        assert response.is_error
+        assert response.structured["message"] == "restrain_atom_names is not valid"
+    assert runner.calls == []
+    assert not any((server.workspace.root / "builds").glob("*"))
+
+    server.call("build", {**base, "force_field": "charmm36", "restrain_atom_names": ["C1", "O5"]})
+    arguments = runner.calls[0]
+    position = arguments.index("--restrain-atom-names")
+    assert arguments[position : position + 3] == ["--restrain-atom-names", "C1", "O5"]
+
+
+def test_every_advertised_capability_is_accepted_by_the_build_schema(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner())
+    rows = server.call("list_capabilities", {"all": True}).structured["rows"]
+    assert rows
+    assert {row["force_field"] for row in rows} <= set(schemas.FORCE_FIELDS)
+    for row in rows:
+        assert set(row["engines"]) <= set(schemas.ENGINES)
+        assert set(row["shapes"]) <= set(schemas.SHAPES)
 
 
 # ---------------------------------------------------------------------------
@@ -580,7 +612,11 @@ def test_capabilities_are_filtered_and_derived_from_profiles(tmp_path: Path) -> 
     assert openff["periodic_only"] == ["bulk", "crystal"]
     assert unfiltered.structured["status"] == "filter_required"
     assert "rows" not in unfiltered.structured
-    expected_rows = sum(len(profile.force_fields) for profile in POLYMER_PROFILES.values())
+    expected_rows = sum(
+        force_field in schemas.FORCE_FIELDS
+        for profile in POLYMER_PROFILES.values()
+        for force_field in profile.force_fields
+    )
     assert len(everything.structured["rows"]) == expected_rows
     for response in (namd, chitin, unfiltered):
         _within(response, "list_capabilities")

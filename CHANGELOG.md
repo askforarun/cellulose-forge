@@ -6,6 +6,11 @@ All notable changes to CelluloseForge are documented in this file.
 
 ### Added
 
+- A proposal-only local AI assistant (`cellulose-forge-assistant`) backed by
+  Ollama. It uses the typed build schema, pins explicitly stated scientific
+  choices, refuses invented controls and restraints, asks questions for
+  underspecified requests, and never executes builds or selects output paths.
+
 - Experimental native CHARMM Drude cellulose construction for finite slabs
   and fibrils, with NAMD and OpenMM bundles, fail-closed audited stream input,
   polarizable topology construction, selective restraints, finite-system

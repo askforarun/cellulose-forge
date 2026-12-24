@@ -948,6 +948,13 @@ class CelluloseForgeMCP:
         detail = arguments.get("detail", "summary")
         overwrite = bool(arguments.get("overwrite", False))
         request = _normalized_request(arguments)
+        # Defence in depth behind the schema: no list value may introduce
+        # another command-line flag. Checked before any output is reserved.
+        for key, value in request.items():
+            if isinstance(value, list) and any(
+                isinstance(item, str) and item.startswith("-") for item in value
+            ):
+                raise ToolError("refused", f"{key} is not valid")
         requested_output = arguments.get("output")
         workspace = self.workspace
         self._check_server_configuration(request)
@@ -1114,6 +1121,10 @@ class CelluloseForgeMCP:
             if filters.get("polymer", polymer) != polymer:
                 continue
             for force_field, capability in profile.force_fields.items():
+                # Advertise only what the build tool accepts; backends that need
+                # user-supplied parameter directories are not exposed here yet.
+                if force_field not in schemas.FORCE_FIELDS:
+                    continue
                 if filters.get("force_field", force_field) != force_field:
                     continue
                 shapes = [shape for shape in _SHAPE_ORDER if shape in capability.shapes]

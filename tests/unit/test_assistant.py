@@ -103,7 +103,189 @@ def test_prompt_schema_pins_fibril_model() -> None:
 
 
 def test_unrequested_restraints_are_refused() -> None:
-    proposal = _proposal(restraint_force=[1000.0, 1000.0, 1000.0])
+    proposal = _proposal(polymer="cellulose", restraint_force=[1000.0, 1000.0, 1000.0])
     result = assistant.validate_proposal(proposal, model="test")
     with pytest.raises(assistant.AssistantError, match="invented restraints"):
         assistant._require_prompt_alignment("Build a cellulose slab", result.request)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Build a cellulose slab. Leave every chain unrestrained.",
+        "Build a cellulose slab; do not restrain anything",
+        "Build a cellulose slab with no restraints",
+        "Build a cellulose slab without any position restraints",
+    ],
+)
+def test_negated_restraint_requests_refuse_every_restraint_field(prompt: str) -> None:
+    proposal = _proposal(polymer="cellulose", restrain_layers=[1], restrain_atom_names=["C1"])
+    result = assistant.validate_proposal(proposal, model="test")
+    with pytest.raises(assistant.AssistantError, match="invented restraints"):
+        assistant._require_prompt_alignment(prompt, result.request)
+    assert "restrain_layers" not in assistant._explicit_prompt_fields(prompt)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"restrain_chains": [1, 2, 3]}, "invented restraints.*restrain_chains"),
+        ({"restraint_force": [1000, 1000, 1000]}, "invented restraints.*restraint_force"),
+    ],
+)
+def test_restraint_fields_the_user_did_not_state_are_refused(
+    extra: dict[str, Any], message: str
+) -> None:
+    prompt = "I-beta 110 slab DP 12, restrain ring atoms in layers 2 and 3"
+    request = {
+        "face": [1, 1, 0],
+        "degree_polymerization": 12,
+        "restrain_layers": [2, 3],
+        "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"],
+    }
+    accepted = assistant.validate_proposal(_proposal(**request), model="test")
+    assistant._require_prompt_alignment(prompt, accepted.request)
+    result = assistant.validate_proposal(_proposal(**request, **extra), model="test")
+    with pytest.raises(assistant.AssistantError, match=message):
+        assistant._require_prompt_alignment(prompt, result.request)
+
+
+def test_stated_force_and_atom_names_are_accepted() -> None:
+    prompt = "I-beta slab, restrain C1 and O5 in layers 1-3 with force 500 kJ/mol/nm2"
+    request = {
+        "restrain_layers": [1, 2, 3],
+        "restrain_atom_names": ["C1", "O5"],
+        "restraint_force": [500, 500, 500],
+    }
+    result = assistant.validate_proposal(_proposal(**request), model="test")
+    assistant._require_prompt_alignment(prompt, result.request)
+    unstated = assistant.validate_proposal(
+        _proposal(**{**request, "restrain_atom_names": ["C1", "C4"]}), model="test"
+    )
+    with pytest.raises(assistant.AssistantError, match="restrain_atom_names"):
+        assistant._require_prompt_alignment(prompt, unstated.request)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ("slab with degree of polymerization 20", {"degree_polymerization": 20}),
+        ("slab, 16 residues per chain", {"degree_polymerization": 16}),
+        ("I-beta (1 -1 0) slab", {"face": [1, -1, 0]}),
+        ("slab with 200 chains wide, face 110, dp 20", {"face": [1, 1, 0]}),
+        ("I-beta 100 slab, restrain layers 1, 2 and 3", {"restrain_layers": [1, 2, 3]}),
+        ("slab DP 10 restrain layers 2-4", {"restrain_layers": [2, 3, 4]}),
+        ("slab, restrain chains 1 and 2", {"restrain_chains": [1, 2]}),
+        ("slab 4 layers 12 chains per layer, restrain chains 3 and 4", {"restrain_chains": [3, 4]}),
+        ("36 chain fibril", {"fibril_model": "36-chain"}),
+    ],
+)
+def test_explicit_fields_are_pinned_across_phrasings(prompt: str, expected: dict[str, Any]) -> None:
+    fields = assistant._explicit_prompt_fields(prompt)
+    for field, value in expected.items():
+        assert fields[field] == value
+    assert ("restrain_layers" in fields) == ("restrain_layers" in expected)
+
+
+def test_ambiguous_bare_face_is_not_pinned() -> None:
+    assert "face" not in assistant._explicit_prompt_fields("slab 200 chains and 110 residues")
+
+
+@pytest.mark.parametrize("name", ["--output", "-x", "../x", "/etc/passwd", "C1 C2", "TOOLONG"])
+def test_atom_names_that_look_like_flags_or_paths_are_refused(name: str) -> None:
+    with pytest.raises(assistant.AssistantError, match="restrain_atom_names is not valid"):
+        assistant.validate_proposal(_proposal(restrain_atom_names=["C1", name]), model="test")
+
+
+def test_response_detail_is_removed() -> None:
+    result = assistant.validate_proposal(_proposal(detail="full"), model="test")
+    assert "detail" not in result.request
+
+
+def test_remote_ollama_endpoint_is_refused_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no request may leave this machine")
+
+    monkeypatch.setattr(assistant.urllib.request, "urlopen", fail_if_called)
+    with pytest.raises(assistant.AssistantError, match="must be local"):
+        assistant.propose_with_ollama("Build a slab", base_url="http://example.org:11434")
+
+
+def test_model_schema_withholds_controls_and_unrequested_restraints() -> None:
+    plain = assistant._proposal_schema_for_prompt("cellulose I-beta 110 slab DP 12")
+    properties = plain["properties"]["request"]["properties"]
+    for field in ("output", "overwrite", "detail", *assistant._RESTRAINT_FIELDS):
+        assert field not in properties
+
+    layered = assistant._proposal_schema_for_prompt(
+        "I-beta 110 slab DP 12, restrain ring atoms in layers 2 and 3"
+    )
+    properties = layered["properties"]["request"]["properties"]
+    assert "restrain_chains" not in properties
+    assert "restraint_force" not in properties
+    assert properties["restrain_layers"] == {"const": [2, 3]}
+    assert "output" in assistant.PROPOSAL_SCHEMA["properties"]["request"]["properties"]
+
+
+def test_recorded_response_with_unrequested_engine_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = _proposal(engines=["lammps"])
+    outer = {"message": {"content": json.dumps(recorded)}}
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _Response(json.dumps(outer).encode()),
+    )
+
+    with pytest.raises(assistant.AssistantError, match="invented engines"):
+        assistant.propose_with_ollama("Build an I-beta slab")
+
+
+def test_recorded_response_cannot_omit_stated_finite_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = _proposal()
+    outer = {"message": {"content": json.dumps(recorded)}}
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _Response(json.dumps(outer).encode()),
+    )
+
+    with pytest.raises(assistant.AssistantError, match="chain boundary"):
+        assistant.propose_with_ollama("Build a finite I-beta slab")
+
+
+def test_named_unsupported_drude_request_is_refused_before_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    with pytest.raises(assistant.AssistantError, match="charmm-drude"):
+        assistant.propose_with_ollama(
+            "Chitin alpha bulk crystal 3x3x4 with the Drude polarizable force field for NAMD"
+        )
+
+
+def test_hydrated_surface_requires_questions_without_calling_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama(
+        "Make me a hydrated cellulose surface for studying water adsorption"
+    )
+
+    assert result.request == {"polymer": "cellulose", "shape": "slab"}
+    assert result.assumptions == ()
+    assert any("allomorph" in question for question in result.questions)
+    assert any("Hydration" in question for question in result.questions)

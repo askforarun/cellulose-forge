@@ -1503,6 +1503,26 @@ cellulose-forge-mcp --workspace ~/cf-builds
 See [docs/mcp.md](docs/mcp.md) for client configuration, the safety model and
 the measured token budgets.
 
+### Local AI build assistant
+
+`cellulose-forge-assistant` can translate a natural-language request into a
+reviewable build proposal using a local Ollama model. It never runs a build,
+chooses an output path or overwrites files. Explicit scientific choices are
+pinned and checked again after generation; unsupported or underspecified
+requests are refused or returned with questions.
+
+```bash
+ollama pull qwen3:8b
+cellulose-forge-assistant \
+  "Build a finite cellulose I-beta (110) slab with DP 12"
+```
+
+The default endpoint is loopback-only. A non-local Ollama endpoint is refused
+unless the user explicitly supplies `--allow-remote-ollama`, because doing so
+sends the request text off the machine. See
+[docs/assistant.md](docs/assistant.md) for the supported scope and safety
+contract.
+
 ## Development and testing
 
 ```bash

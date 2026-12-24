@@ -20,6 +20,8 @@ _INT = {"type": "integer", "minimum": 1}
 _NUMBER = {"type": "number", "minimum": 0}
 _TRIPLE_INT = {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3}
 _BUILD_ID = {"type": "string", "pattern": "^build_[0-9a-f]{6,16}$"}
+# Atom names reach the CLI as arguments, so they must never look like a flag or path.
+_ATOM_NAME = {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,3}$"}
 
 BUILD_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -49,7 +51,7 @@ BUILD_SCHEMA: dict[str, Any] = {
         "restrain_layers": {"type": "array", "items": _INT, "minItems": 1},
         "restrain_atom_names": {
             "type": "array",
-            "items": {"type": "string"},
+            "items": _ATOM_NAME,
             "minItems": 1,
             "uniqueItems": True,
         },

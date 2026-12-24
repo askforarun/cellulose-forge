@@ -89,6 +89,10 @@ Claude Desktop, Cursor and other clients that use an `mcpServers` file:
 `build` option names are the CLI flags in snake case (`--chains-per-layer`
 becomes `chains_per_layer`); `engines` replaces repeated `--md-engine`. The
 CLI validates every combination and its refusals are returned unchanged.
+`restrain_atom_names` accepts canonical real-heavy-atom names such as
+`["C1", "C2", "C3", "C4", "C5", "O5"]`; the selected names are intersected
+with `restrain_chains` or `restrain_layers`, translated for the chosen backend
+and checked on every selected chain before output is written.
 
 ### Example calls
 
