@@ -6,6 +6,7 @@ theme:
 nav:
   - Home: index.md
   - Tutorial: tutorial.md
+  - MCP server: mcp.md
   - Governance: governance.md
   - Support: support.md
   - Architecture decisions: decisions/README.md

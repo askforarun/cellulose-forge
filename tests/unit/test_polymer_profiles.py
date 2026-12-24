@@ -129,3 +129,57 @@ def test_engine_refusals_name_the_request_and_preserve_qualifiers(
 def test_unit_cell_reaches_physical_box_validation_instead_of_profile_refusal() -> None:
     assert capability_error("cellulose", "glycam", "unit-cell", ("gromacs",), "periodic") is None
     assert capability_error("chitin", "charmm36", "unit-cell", ("gromacs",), "periodic") is None
+
+
+def test_finite_only_engines_are_declared_for_glycam_amber_only() -> None:
+    declared = {
+        (polymer, force_field): capability.finite_only_engines
+        for polymer, profile in POLYMER_PROFILES.items()
+        for force_field, capability in profile.force_fields.items()
+        if capability.finite_only_engines
+    }
+    assert declared == {
+        ("cellulose", "glycam"): frozenset({"amber"}),
+        ("chitin", "glycam"): frozenset({"amber"}),
+    }
+    for (polymer, force_field), engines in declared.items():
+        assert engines <= POLYMER_PROFILES[polymer].force_fields[force_field].engines
+
+
+@pytest.mark.parametrize(
+    ("polymer", "allomorph", "cells"),
+    [("cellulose", "I-beta", ("3", "3", "4")), ("chitin", "alpha", ("5", "3", "4"))],
+)
+def test_declared_finite_only_engines_match_the_cli_refusal(
+    polymer: str,
+    allomorph: str,
+    cells: tuple[str, str, str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    capability = POLYMER_PROFILES[polymer].force_fields["glycam"]
+    for engine in sorted(capability.finite_only_engines):
+        with pytest.raises(SystemExit) as raised:
+            cli.main(
+                [
+                    "build",
+                    "--polymer",
+                    polymer,
+                    "--allomorph",
+                    allomorph,
+                    "--shape",
+                    "bulk",
+                    "--cells",
+                    *cells,
+                    "--chain-boundary",
+                    "periodic",
+                    "--force-field",
+                    "glycam",
+                    "--md-engine",
+                    engine,
+                    "--output",
+                    str(tmp_path / f"{polymer}_{engine}"),
+                ]
+            )
+        assert raised.value.code == 2
+        assert "supports finite chains only" in capsys.readouterr().err
