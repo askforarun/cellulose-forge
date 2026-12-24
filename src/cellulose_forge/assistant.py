@@ -104,6 +104,51 @@ _MISMATCH_MESSAGES = {
 }
 
 
+def _is_negated(text: str, start: int) -> bool:
+    """Whether a nearby prefix negates the matched option."""
+    prefix = text[max(0, start - 32) : start]
+    return re.search(r"(?:don't|dont|do not|not|no|without)(?:\s+\w+){0,3}\s*$", prefix) is not None
+
+
+def _positive_matches(text: str, pattern: str) -> list[re.Match[str]]:
+    """Return option matches that are not locally negated."""
+    return [match for match in re.finditer(pattern, text) if not _is_negated(text, match.start())]
+
+
+def _named_force_fields(lowered: str) -> list[str]:
+    """Return distinct, positively requested force fields in textual order."""
+    patterns = (
+        (r"\bcharmm\s*36\b|\bcharmm36\b", "charmm36"),
+        (r"\bglycam\b", "glycam"),
+        (r"\bopenff\b|\bsage\b", "openff"),
+        (r"\bopls[- ]aa[- ]sei\b", "opls-aa-sei"),
+        (r"\bopls[- ]aa\b|\bopls\b", "opls-aa"),
+        (r"\bdrude\b", "charmm-drude"),
+        (r"\bamoeba\b", "amoeba"),
+        (r"\bcoordinate[- ]only\b|\b(?:no|without\s+a)\s+force field\b", "none"),
+    )
+    found = [
+        (match.start(), value)
+        for pattern, value in patterns
+        for match in _positive_matches(lowered, pattern)
+    ]
+    return list(dict.fromkeys(value for _, value in sorted(found)))
+
+
+def _named_engines(lowered: str) -> list[str]:
+    """Return positively requested engines, respecting 'only' and context."""
+    only = re.search(rf"\bonly\s+({'|'.join(map(re.escape, schemas.ENGINES))})\b", lowered)
+    if only:
+        return [only.group(1)]
+    found: list[tuple[int, str]] = []
+    for engine in schemas.ENGINES:
+        for match in _positive_matches(lowered, rf"\b{re.escape(engine)}\b"):
+            if engine == "amber" and re.match(r"\s+force field\b", lowered[match.end() :]):
+                continue
+            found.append((match.start(), engine))
+    return list(dict.fromkeys(engine for _, engine in sorted(found)))
+
+
 def _forbids_restraints(lowered: str) -> bool:
     """Whether the prompt asks for no restraints, or never mentions them."""
     mentioned = "restrain" in lowered or "ring atom" in lowered
@@ -152,15 +197,15 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
         fields["polymer"] = "cellulose"
 
     allomorph_patterns = (
-        (r"\bi\s*[- ]?alpha\b", "I-alpha", "cellulose"),
-        (r"\bi\s*[- ]?beta\b", "I-beta", "cellulose"),
-        (r"\biii\s*[- ]?i\b", "III-I", "cellulose"),
-        (r"\bcellulose\s+ii\b", "II", "cellulose"),
-        (r"\bchitin\s+alpha\b|\balpha\s+chitin\b", "alpha", "chitin"),
-        (r"\bchitin\s+beta\b|\bbeta\s+chitin\b", "beta", "chitin"),
-        (r"\bmannan\s+i\b", "I", "mannan"),
+        (r"\bi\s*[- ]?alpha\b|\bi\u03b1\b", "I-alpha"),
+        (r"\bi\s*[- ]?beta\b|\bi\u03b2\b", "I-beta"),
+        (r"\biii\s*[- ]?i\b", "III-I"),
+        (r"\bcellulose\s+ii\b", "II"),
+        (r"\bchitin[- ]alpha\b|\balpha[- ]chitin\b", "alpha"),
+        (r"\bchitin[- ]beta\b|\bbeta[- ]chitin\b", "beta"),
+        (r"\bmannan\s+i\b", "I"),
     )
-    for pattern, allomorph, _polymer in allomorph_patterns:
+    for pattern, allomorph in allomorph_patterns:
         if re.search(pattern, lowered):
             fields["allomorph"] = allomorph
             break
@@ -176,31 +221,23 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     elif re.search(r"\bcrystal\b", lowered):
         fields["shape"] = "crystal"
 
-    cells_match = re.search(r"\b(\d+)\s*[x\u00d7]\s*(\d+)\s*[x\u00d7]\s*(\d+)\b", lowered)
+    cells_match = re.search(
+        r"\b(\d+)\s*[x\u00d7]\s*(\d+)\s*[x\u00d7]\s*(\d+)\b"
+        r"|\b(\d+)\s+(\d+)\s+(\d+)\s+cells?\b",
+        lowered,
+    )
     if cells_match:
-        fields["cells"] = [int(cells_match.group(index)) for index in range(1, 4)]
+        cell_values = cells_match.groups()[:3] if cells_match.group(1) else cells_match.groups()[3:]
+        fields["cells"] = [int(value) for value in cell_values]
     if re.search(r"\bfinite(?:[ -]chain)?\b", lowered):
         fields["chain_boundary"] = "finite"
-    elif re.search(r"\bperiodic(?:[ -]chain)?\b|\binfinite(?:[ -]chain)?\b", lowered):
+    elif re.search(r"\bperiodic[ -]chains?\b|\binfinite(?:[ -]chains?)?\b", lowered):
         fields["chain_boundary"] = "periodic"
 
-    force_fields = (
-        (r"\bcharmm\s*36\b|\bcharmm36\b", "charmm36"),
-        (r"\bglycam\b", "glycam"),
-        (r"\bopenff\b|\bsage\b", "openff"),
-        (r"\bopls[- ]aa[- ]sei\b", "opls-aa-sei"),
-        (r"\bopls[- ]aa\b|\bopls\b", "opls-aa"),
-        (r"\bdrude\b", "charmm-drude"),
-        (r"\bamoeba\b", "amoeba"),
-        (r"\bcoordinate[- ]only\b|\bno force field\b", "none"),
-    )
-    for pattern, force_field in force_fields:
-        if re.search(pattern, lowered):
-            fields["force_field"] = force_field
-            break
-    named_engines = [
-        engine for engine in schemas.ENGINES if re.search(rf"\b{re.escape(engine)}\b", lowered)
-    ]
+    force_fields = _named_force_fields(lowered)
+    if len(force_fields) == 1:
+        fields["force_field"] = force_fields[0]
+    named_engines = _named_engines(lowered)
     if named_engines:
         fields["engines"] = named_engines
     dp_match = re.search(
@@ -208,23 +245,54 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     ) or re.search(r"\b(\d+)\s+(?:\w+\s+)?(?:residues|units)\s+(?:per|in\s+each)\s+chain", lowered)
     if dp_match:
         fields["degree_polymerization"] = int(dp_match.group(1))
-    if "slab" in lowered:
+    if fields.get("shape") == "slab":
         face = _requested_face(lowered)
         if face is not None:
             fields["face"] = face
     fibril_match = re.search(r"\b(18|24|36)[ -]chains?\s+(?:\w+\s+)?fibril\b", lowered)
     if fibril_match:
         fields["fibril_model"] = f"{fibril_match.group(1)}-chain"
+    scalar_patterns = (
+        ("layers", r"\b(\d+)\s+layers?\b"),
+        ("chains_per_layer", r"\b(\d+)\s+chains?\s+per\s+layer\b"),
+        ("slab_width", r"\bslab width\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        ("slab_thickness", r"\bslab thickness\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        ("slab_length", r"\bslab length\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        ("vacuum", r"\b(?:vacuum|vacuum gap)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        ("padding_x", r"\bpadding[- _]x\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        ("padding_y", r"\bpadding[- _]y\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"),
+        (
+            "padding_longitudinal",
+            r"\b(?:longitudinal padding|padding[- _]longitudinal)"
+            r"\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)",
+        ),
+    )
+    for field, pattern in scalar_patterns:
+        match = re.search(pattern, lowered)
+        if match:
+            number = float(match.group(1))
+            fields[field] = int(number) if number.is_integer() else number
+    o6_match = re.search(r"\bo6(?:\s+conformation)?\s*(?:is|=|:)?\s*(major|minor)\b", lowered)
+    if o6_match:
+        fields["o6_conformation"] = o6_match.group(1)
     if _forbids_restraints(lowered):
         return fields
     for field, noun in (("restrain_layers", "layers?"), ("restrain_chains", "chains?")):
         match = re.search(rf"\b{noun}\s+{_INTEGER_LIST}(?!\d|\s*(?:chains?|layers?)\b)", lowered)
         if match:
-            values = _integer_list(match.group(1))
-            if values:
-                fields[field] = values
+            restraint_values = _integer_list(match.group(1))
+            if restraint_values:
+                fields[field] = restraint_values
     if "ring atom" in lowered:
         fields["restrain_atom_names"] = list(_RING_ATOM_NAMES)
+    elif "restrain" in lowered:
+        names = re.findall(r"\b(?:C[1-8]|O[1-7]|N2)\b", prompt.upper())
+        if names:
+            fields["restrain_atom_names"] = list(dict.fromkeys(names))
+    force_match = re.search(r"\b(?:restraint\s+)?force\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)", lowered)
+    if force_match:
+        force = float(force_match.group(1))
+        fields["restraint_force"] = [force, force, force]
     return fields
 
 
@@ -237,10 +305,18 @@ def _require_prompt_alignment(  # noqa: PLR0912
     for field, expected in explicit.items():
         if request.get(field) != expected:
             raise AssistantError(_MISMATCH_MESSAGES[field])
-    controlled = {"polymer", "chain_boundary", "force_field", "engines"}
-    for field in controlled - explicit.keys():
-        if field in request:
-            raise AssistantError(f"assistant invented {field} that the user did not request")
+    invented = set(request).difference(explicit)
+    if invented:
+        restraints = sorted(invented.intersection(_RESTRAINT_FIELDS))
+        if restraints:
+            raise AssistantError(
+                "assistant invented restraints that the user did not request: "
+                + ", ".join(restraints)
+            )
+        raise AssistantError(
+            "assistant invented fields that the user did not request: "
+            + ", ".join(sorted(invented))
+        )
     present = [field for field in _RESTRAINT_FIELDS if field in request]
     if not present:
         return
@@ -267,25 +343,6 @@ def _require_prompt_alignment(  # noqa: PLR0912
         raise AssistantError("assistant proposed restraints without selecting chains or layers")
 
 
-def _withheld_restraint_fields(prompt: str) -> set[str]:
-    """Restraint fields the prompt gives the model no reason to fill in."""
-    lowered = prompt.lower()
-    if _forbids_restraints(lowered):
-        return set(_RESTRAINT_FIELDS)
-    explicit = _explicit_prompt_fields(prompt)
-    withheld: set[str] = set()
-    if "restrain_layers" in explicit and "restrain_chains" not in explicit:
-        withheld.add("restrain_chains")
-    if "restrain_chains" in explicit and "restrain_layers" not in explicit:
-        withheld.add("restrain_layers")
-    if not re.search(r"\bforce\b|kj", lowered):
-        withheld.add("restraint_force")
-    if "restrain_atom_names" not in explicit and "atom" not in lowered:
-        if not re.search(r"\b[cno]\d\b", lowered):
-            withheld.add("restrain_atom_names")
-    return withheld
-
-
 def _proposal_schema_for_prompt(prompt: str) -> dict[str, Any]:
     """Pin stated fields and withhold restraint fields the user did not ask for.
 
@@ -296,15 +353,8 @@ def _proposal_schema_for_prompt(prompt: str) -> dict[str, Any]:
     schema = copy.deepcopy(PROPOSAL_SCHEMA)
     request_schema = schema["properties"]["request"]
     explicit = _explicit_prompt_fields(prompt)
-    withheld_context = {"polymer", "chain_boundary", "force_field", "engines"} - explicit.keys()
-    for control in (
-        "output",
-        "overwrite",
-        "detail",
-        *withheld_context,
-        *_withheld_restraint_fields(prompt),
-    ):
-        request_schema["properties"].pop(control, None)
+    for field in set(request_schema["properties"]).difference(explicit):
+        request_schema["properties"].pop(field)
     for field, value in explicit.items():
         request_schema["properties"][field] = {"const": value}
         if field not in request_schema["required"]:
@@ -321,6 +371,8 @@ def _preflight_questions(prompt: str) -> tuple[str, ...]:
         questions.append("Which cellulose, chitin or mannan allomorph should be built?")
     if "shape" not in explicit:
         questions.append("Which shape should be built: unit cell, bulk, crystal, slab or fibril?")
+    if len(_named_force_fields(lowered)) > 1:
+        questions.append("Which one of the named force fields should be used?")
     if re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
         questions.append(
             "Hydration is not part of the current CelluloseForge build schema; "
@@ -376,6 +428,10 @@ def propose_with_ollama(
     host = urllib.parse.urlsplit(base_url).hostname
     if not allow_remote and host not in _LOOPBACK_HOSTS:
         raise AssistantError("the Ollama endpoint must be local (127.0.0.1, localhost or ::1)")
+    explicit = _explicit_prompt_fields(prompt)
+    unsupported_force_field = explicit.get("force_field")
+    if unsupported_force_field not in (None, *ASSISTANT_FORCE_FIELDS):
+        raise AssistantError(f"assistant force field is not enabled yet: {unsupported_force_field}")
     questions = _preflight_questions(prompt)
     if questions:
         return AssistantProposal(
@@ -384,10 +440,6 @@ def propose_with_ollama(
             questions=questions,
             model=model,
         )
-    explicit = _explicit_prompt_fields(prompt)
-    unsupported_force_field = explicit.get("force_field")
-    if unsupported_force_field not in (None, *ASSISTANT_FORCE_FIELDS):
-        raise AssistantError(f"assistant force field is not enabled yet: {unsupported_force_field}")
     body = {
         "model": model,
         "stream": False,

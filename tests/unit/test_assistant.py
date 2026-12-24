@@ -162,7 +162,7 @@ def test_stated_force_and_atom_names_are_accepted() -> None:
     unstated = assistant.validate_proposal(
         _proposal(**{**request, "restrain_atom_names": ["C1", "C4"]}), model="test"
     )
-    with pytest.raises(assistant.AssistantError, match="restrain_atom_names"):
+    with pytest.raises(assistant.AssistantError, match="requested atom selection"):
         assistant._require_prompt_alignment(prompt, unstated.request)
 
 
@@ -238,7 +238,7 @@ def test_recorded_response_with_unrequested_engine_is_refused(
         lambda *args, **kwargs: _Response(json.dumps(outer).encode()),
     )
 
-    with pytest.raises(assistant.AssistantError, match="invented engines"):
+    with pytest.raises(assistant.AssistantError, match=r"invented fields.*engines"):
         assistant.propose_with_ollama("Build an I-beta slab")
 
 
@@ -289,3 +289,92 @@ def test_hydrated_surface_requires_questions_without_calling_model(
     assert result.assumptions == ()
     assert any("allomorph" in question for question in result.questions)
     assert any("Hydration" in question for question in result.questions)
+
+
+@pytest.mark.parametrize(
+    "invented",
+    [
+        {"o6_conformation": "minor", "chains_per_layer": 1, "padding_longitudinal": 10},
+        {"o6_conformation": "minor", "layers": 1, "slab_length": 1},
+    ],
+)
+def test_recorded_geometry_fields_not_requested_by_user_are_refused(
+    monkeypatch: pytest.MonkeyPatch, invented: dict[str, Any]
+) -> None:
+    prompt = "Cellulose I-beta 100 slab DP 20 with CHARMM36; leave every chain unrestrained"
+    recorded = _proposal(
+        polymer="cellulose",
+        face=[1, 0, 0],
+        degree_polymerization=20,
+        force_field="charmm36",
+        **invented,
+    )
+    outer = {"message": {"content": json.dumps(recorded)}}
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _Response(json.dumps(outer).encode()),
+    )
+
+    with pytest.raises(assistant.AssistantError, match="invented fields"):
+        assistant.propose_with_ollama(prompt)
+
+
+def test_model_schema_default_denies_every_unstated_optional_field() -> None:
+    schema = assistant._proposal_schema_for_prompt(
+        "Cellulose I-beta 100 slab DP 20 with CHARMM36; leave every chain unrestrained"
+    )
+    properties = schema["properties"]["request"]["properties"]
+    assert set(properties) == {
+        "polymer",
+        "allomorph",
+        "shape",
+        "face",
+        "degree_polymerization",
+        "force_field",
+    }
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        (
+            "I-beta 110 slab DP 12 with CHARMM36; don't write LAMMPS files, only GROMACS",
+            {"force_field": "charmm36", "engines": ["gromacs"]},
+        ),
+        ("I-beta slab with periodic boundary conditions", {}),
+        (
+            "I-beta slab with GLYCAM (AMBER force field) for GROMACS",
+            {"force_field": "glycam", "engines": ["gromacs"]},
+        ),
+        ("I-beta slab; not GLYCAM, use CHARMM36", {"force_field": "charmm36"}),
+        ("I-beta slab with periodic chains", {"chain_boundary": "periodic"}),
+        ("I-beta slab without a force field", {"force_field": "none"}),
+        ("I-beta bulk with 4 4 3 cells", {"cells": [4, 4, 3]}),
+        ("Iβ (110) surface", {"allomorph": "I-beta", "shape": "slab", "face": [1, 1, 0]}),
+        ("alpha-chitin slab", {"polymer": "chitin", "allomorph": "alpha"}),
+    ],
+)
+def test_context_and_negation_aware_keyword_pinning(prompt: str, expected: dict[str, Any]) -> None:
+    fields = assistant._explicit_prompt_fields(prompt)
+    for field, value in expected.items():
+        assert fields[field] == value
+    if "periodic boundary conditions" in prompt:
+        assert "chain_boundary" not in fields
+    if "AMBER force field" in prompt:
+        assert fields["engines"] == ["gromacs"]
+
+
+def test_multiple_positive_force_fields_require_a_question_without_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama("Compare GLYCAM and CHARMM36 for an I-beta slab")
+
+    assert "force_field" not in result.request
+    assert any("Which one" in question for question in result.questions)
