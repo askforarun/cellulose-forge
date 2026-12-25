@@ -51,23 +51,6 @@ inputs and, where a reference route exists, checks that engines evaluate the
 > parameter sources and do not yet provide runnable
 > periodic cellulose chains.
 
-> [!IMPORTANT]
-> ## 🚀 New in 1.4.0
->
-> `pip install cellulose-forge`. This release adds validated **NAMD/PSF output
-> for CHARMM36**, selective NAMD and LAMMPS restraints, and one canonical
-> single-point energy-report contract spanning GROMACS, OpenMM, LAMMPS, NAMD
-> and finite-chain Amber. The live validators bind every result to the native
-> coordinates and box consumed by its engine and fail closed on unverifiable
-> terms or inputs. It also corrects the cellulose I-alpha `(010)` slab's
-> triclinic lateral periodic seam. **Odd-DP chains** remain planned. Feedback
-> and contributions are welcome.
-
-> **Release status:** CelluloseForge 1.4.0 is the release described by this tag. Its
-> supported and validated boundaries are intentionally narrower than the
-> long-term project plan. Every supported combination is validated as
-> described in [Validation](#validation).
-
 ## ✨ Why CelluloseForge?
 
 | | |

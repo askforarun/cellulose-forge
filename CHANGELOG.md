@@ -4,6 +4,8 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+## 1.5.0 - 2026-12-25
+
 ### Added
 
 - A declared limitations registry (`cellulose_forge.limitations`) so people and
