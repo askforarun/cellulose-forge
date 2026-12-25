@@ -397,14 +397,14 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
         fields["polymer"] = "chitin"
     elif re.search(r"\bmannan\b", lowered):
         fields["polymer"] = "mannan"
-    elif re.search(r"\bcellulose\b", lowered):
+    elif re.search(r"\bcellulose(?:\b|(?=(?:ii|2)\b))", lowered):
         fields["polymer"] = "cellulose"
 
     allomorph_patterns = (
         (r"\bi\s*[- ]?alpha\b|\bi\u03b1\b", "I-alpha"),
         (r"\bi\s*[- ]?beta\b|\bi\u03b2\b", "I-beta"),
         (r"\biii\s*[- ]?i\b", "III-I"),
-        (r"\bcellulose\s+ii\b", "II"),
+        (r"\bcellulose\s*(?:ii|2)\b", "II"),
         (r"\bchitin[- ]alpha\b|\balpha[- ]chitin\b", "alpha"),
         (r"\bchitin[- ]beta\b|\bbeta[- ]chitin\b", "beta"),
         (r"\bmannan\s+i\b", "I"),
@@ -877,6 +877,12 @@ def run_chat(  # noqa: PLR0912, PLR0913, PLR0915
         if command in {"/quit", "/exit", "quit", "exit"}:
             print("Chat ended.", file=sink)
             return 0
+        if re.fullmatch(r"(?:hi|hello|hey)[\s!.]*", command):
+            print(
+                "Hello! Tell me what cellulose, chitin or mannan system you would like to build.",
+                file=sink,
+            )
+            continue
         if command == "/help":
             print(
                 "Describe a build and answer follow-up questions naturally. "

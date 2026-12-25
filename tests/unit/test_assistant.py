@@ -183,6 +183,41 @@ def test_chat_quit_before_approval_writes_no_workspace(tmp_path: Path) -> None:
     assert not workspace.exists()
 
 
+def test_chat_greeting_does_not_start_an_incomplete_build_request() -> None:
+    sink = io.StringIO()
+
+    assistant.run_chat(
+        input_stream=io.StringIO("hi\n/quit\n"),
+        output_stream=sink,
+    )
+
+    shown = sink.getvalue()
+    assert "Hello! Tell me what cellulose, chitin or mannan system" in shown
+    assert "Which cellulose, chitin or mannan allomorph" not in shown
+
+
+@pytest.mark.parametrize("text", ["cellulose II", "celluloseII", "cellulose 2"])
+def test_natural_cellulose_ii_spellings_are_recognized(text: str) -> None:
+    fields = assistant._explicit_prompt_fields(text)
+
+    assert fields["polymer"] == "cellulose"
+    assert fields["allomorph"] == "II"
+
+
+@pytest.mark.parametrize("text", ["cellulose II", "celluloseII", "cellulose 2"])
+def test_chat_remembers_cellulose_ii_and_asks_only_for_shape(text: str) -> None:
+    sink = io.StringIO()
+
+    assistant.run_chat(
+        input_stream=io.StringIO(f"hi\n{text}\n/quit\n"),
+        output_stream=sink,
+    )
+
+    shown = sink.getvalue()
+    assert "Which shape should be built" in shown
+    assert "Which cellulose, chitin or mannan allomorph" not in shown
+
+
 @pytest.mark.parametrize("approval", ["yes.", "y", "ok", "okay", "sure, go ahead"])
 def test_chat_accepts_natural_approval_phrases(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, approval: str
