@@ -2,11 +2,27 @@
 
 ## Status
 
-Planning document for `feature/web-ai-assistant`. This branch starts from
-`main` after the CelluloseForge 1.4.0 release and the ChemRxiv citation update.
+Implementation plan and local-assistant prototype for `feature/web-ai-assistant`.
+The approved `feature/mcp-server` implementation is the starting service layer;
+MCP, the future web API and the assistant must remain adapters over that layer.
 
 The first implementation should be local, free, open source and deterministic.
 It must not require a hosted account, paid service or a particular AI provider.
+
+## Decisions from architectural review
+
+- Reuse `mcp_server/core.py`; do not create an independent web validator.
+- Initially validate by building in a disposable staging directory and discarding
+  it. Pure `validate(request)` extraction from `cli.py` remains incremental work.
+- The first AI backend is local Ollama with `qwen3:8b`; AI remains optional.
+- The model returns proposals only. Explicit values are schema-pinned, model
+  output is validated, and mismatches or invented restraints fail closed.
+- A later local HTTP server requires a random launch token, strict Host and
+  Origin checks, no CORS, and JSON-only requests.
+- External parameter locations will be launch-time named handles, never paths
+  supplied by model output or browser requests.
+- The deterministic request form remains the eventual primary interface even
+  though the assistant proposal prototype is being tested first.
 
 ## Goal
 

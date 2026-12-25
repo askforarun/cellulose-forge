@@ -6,6 +6,22 @@ All notable changes to CelluloseForge are documented in this file.
 
 ### Added
 
+- A declared limitations registry (`cellulose_forge.limitations`) so people and
+  AI agents can learn what CelluloseForge does not do, has not validated, or
+  needs from the user before a refusal: `cellulose-forge limitations`, MCP
+  server instructions, `list_capabilities` with `limits=true`, `limits` codes
+  on every MCP build summary, and the generated `docs/limitations.md`.
+
+- A conversational local AI assistant (`cellulose-forge chat`) backed by
+  Ollama. It uses the typed build schema, pins explicitly stated scientific
+  choices, refuses invented controls and restraints, asks questions for
+  underspecified requests, displays a validated proposal, and executes it only after
+  explicit user approval inside a protected build workspace.
+  The guarded schema includes finite runnable CHARMM Drude and AMOEBA builds;
+  their external parameter locations remain trusted launch configuration.
+- A shared golden conversation set with deterministic CI coverage and an
+  optional live-model runner for Qwen and Nemotron.
+
 - Experimental native CHARMM Drude cellulose construction for finite slabs
   and fibrils, with NAMD and OpenMM bundles, fail-closed audited stream input,
   polarizable topology construction, selective restraints, finite-system

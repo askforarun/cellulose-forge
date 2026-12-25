@@ -1,0 +1,69 @@
+{
+ "allomorph": "I-beta",
+ "atom_count": 2268,
+ "chain_boundary": "periodic",
+ "chain_count": 18,
+ "chirality_validation": {
+  "configuration": "D-cellulose",
+  "expected_signed_volume_sign": "negative",
+  "minimum_absolute_signed_volume_angstrom3": 1.48972289143109,
+  "residue_count": 108,
+  "status": "passed",
+  "stereocentre": "C1",
+  "substituent_order": [
+   "O5",
+   "C2",
+   "H1"
+  ]
+ },
+ "crystallographic_source": {
+  "citation": "Nishiyama, Y.; Langan, P.; Chanzy, H. J. Am. Chem. Soc. 2002, 124, 9074-9082.",
+  "definition": "I-beta",
+  "doi": "10.1021/ja0257319"
+ },
+ "degree_polymerization": 6,
+ "dispersion_correction": true,
+ "engine_validation": {},
+ "experimental": true,
+ "force_field": "OPLS-AA",
+ "md_engines": [
+  "gromacs"
+ ],
+ "outputs": {
+  "coordinates": "structure.pdb",
+  "gromacs_coordinates": "structure.gro",
+  "gromacs_minimization_input": "minim.mdp",
+  "gromacs_molecule_topology": "cellulose_opls.itp",
+  "gromacs_nvt_input": "nvt.mdp",
+  "gromacs_topology": "system.top"
+ },
+ "parameters": {
+  "chain_charge_e": 3.3306690738754696e-16,
+  "nonbonded_bonds_angles_source": "OPLS-AA carbohydrate types (Damm et al. 1997) from GROMACS oplsaa.ff",
+  "sei_scaling": null,
+  "torsion_classes_per_chain": {
+   "C-C-C-C": 18,
+   "C-C-C-H": 54,
+   "C-C-C-OH": 24,
+   "C-C-C-OS": 24,
+   "C-C-C-OS_ace": 6,
+   "C-C-O-H": 30,
+   "C-O-C-C": 36,
+   "H-C-C-H": 36,
+   "H-C-C-O": 72,
+   "H-C-O-C": 24,
+   "H-C-O-H": 24,
+   "O-C-O-C": 12,
+   "OH-C-C-OH": 6,
+   "OS-C-C-OH": 24,
+   "OS-C-C-OS": 6
+  },
+  "torsion_source": "Kony et al. 2002 Table 3, OPLS-AA column; OS-C-C-OS from the OPLS-AA polyether term",
+  "validation_scope": "topology construction validated against the published OPLS-AA/OPLS-AA-SEI parameters; force-field accuracy for crystalline cellulose not assessed",
+  "variant": "opls-aa"
+ },
+ "polymer": "cellulose",
+ "shape": "bulk",
+ "software": "CelluloseForge",
+ "version": "1.3.0"
+}

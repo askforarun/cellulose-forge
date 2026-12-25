@@ -1,0 +1,237 @@
+[
+  {
+    "name": "cellulose_i_alpha_unit_cell",
+    "turns": ["Build a coordinate-only cellulose I-alpha unit cell"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-alpha", "shape": "unit-cell", "force_field": "none"}
+  },
+  {
+    "name": "cellulose_i_beta_bulk_repeats",
+    "turns": ["Build a coordinate-only cellulose I-beta bulk crystal with 4x4x3 cells"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "bulk", "cells": [4, 4, 3], "force_field": "none"}
+  },
+  {
+    "name": "cellulose_ii_crystal",
+    "turns": ["Build a coordinate-only cellulose II crystal"],
+    "proposal": {"polymer": "cellulose", "allomorph": "II", "shape": "crystal", "force_field": "none"}
+  },
+  {
+    "name": "cellulose_iii_i_slab",
+    "turns": ["Build a finite coordinate-only cellulose III-I face 110 slab DP 12 with 4 chains per layer, 4 layers and longitudinal padding 12"],
+    "proposal": {"polymer": "cellulose", "allomorph": "III-I", "shape": "slab", "chain_boundary": "finite", "force_field": "none", "degree_polymerization": 12, "face": [1, 1, 0], "layers": 4, "chains_per_layer": 4, "padding_longitudinal": 12}
+  },
+  {
+    "name": "cellulose_i_beta_fibril",
+    "turns": ["Build a finite coordinate-only cellulose I-beta 18-chain fibril DP 12"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "fibril", "chain_boundary": "finite", "force_field": "none", "degree_polymerization": 12, "fibril_model": "18-chain"}
+  },
+  {
+    "name": "chitin_alpha_charmm36_gromacs",
+    "turns": ["Build a finite alpha-chitin 100 slab DP 8 with CHARMM36 for GROMACS"],
+    "proposal": {"polymer": "chitin", "allomorph": "alpha", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["gromacs"], "degree_polymerization": 8, "face": [1, 0, 0]}
+  },
+  {
+    "name": "chitin_beta_glycam_amber",
+    "turns": ["Build a finite beta-chitin 010 slab DP 8 with GLYCAM for Amber"],
+    "proposal": {"polymer": "chitin", "allomorph": "beta", "shape": "slab", "chain_boundary": "finite", "force_field": "glycam", "engines": ["amber"], "degree_polymerization": 8, "face": [0, 1, 0]}
+  },
+  {
+    "name": "mannan_i_unit_cell",
+    "turns": ["Build a coordinate-only mannan I unit cell"],
+    "proposal": {"polymer": "mannan", "allomorph": "I", "shape": "unit-cell", "force_field": "none"}
+  },
+  {
+    "name": "glycam_gromacs",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with GLYCAM for GROMACS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "glycam", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "charmm36_openmm",
+    "turns": ["Build a finite cellulose I-beta 100 slab DP 12 with CHARMM36 for OpenMM"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["openmm"], "degree_polymerization": 12, "face": [1, 0, 0]}
+  },
+  {
+    "name": "openff_gromacs",
+    "turns": ["Build a finite cellulose II 110 slab DP 10 with OpenFF Sage for GROMACS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "II", "shape": "slab", "chain_boundary": "finite", "force_field": "openff", "engines": ["gromacs"], "degree_polymerization": 10, "face": [1, 1, 0]}
+  },
+  {
+    "name": "opls_aa_lammps",
+    "turns": ["Build a periodic-chain cellulose I-beta 010 slab with OPLS-AA for LAMMPS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "periodic", "force_field": "opls-aa", "engines": ["lammps"], "face": [0, 1, 0]}
+  },
+  {
+    "name": "opls_aa_sei_openmm",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with OPLS-AA-SEI for OpenMM"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "opls-aa-sei", "engines": ["openmm"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "drude_namd_finite",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with Drude for NAMD"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm-drude", "engines": ["namd"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "amoeba_openmm_fibril",
+    "turns": ["Build a finite cellulose I-beta 18-chain fibril DP 12 with AMOEBA for OpenMM"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "fibril", "chain_boundary": "finite", "force_field": "amoeba", "engines": ["openmm"], "degree_polymerization": 12, "fibril_model": "18-chain"}
+  },
+  {
+    "name": "ring_atom_layer_restraints",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS; restrain ring atoms in layers 1 and 2 with restraint force 1000"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2], "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"], "restraint_force": [1000.0, 1000.0, 1000.0]}
+  },
+  {
+    "name": "named_atom_chain_restraints",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 for OpenMM; restrain C1 C2 O5 on chains 1 and 3 with restraint force 500 kJ"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["openmm"], "degree_polymerization": 12, "face": [1, 1, 0], "restrain_chains": [1, 3], "restrain_atom_names": ["C1", "C2", "O5"], "restraint_force": [500.0, 500.0, 500.0]}
+  },
+  {
+    "name": "no_restraints",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS with no restraints"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "negated_glycam_uses_charmm36",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12, not GLYCAM, use CHARMM36 for GROMACS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "ambiguous_negated_lammps",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS; don't generate LAMMPS input"],
+    "question": ["Should output be written for LAMMPS?"]
+  },
+  {
+    "name": "dp_correction_across_turns",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12", "Change DP to 100"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 100, "face": [1, 1, 0]}
+  },
+  {
+    "name": "face_correction_across_turns",
+    "turns": ["Build a finite cellulose I-beta face 110 slab DP 12", "Use the 100 face instead"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 12, "face": [1, 0, 0]}
+  },
+  {
+    "name": "engine_add_and_drop",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS", "Also add LAMMPS", "Drop GROMACS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["lammps"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "allomorph_correction",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12", "Use cellulose II instead"],
+    "proposal": {"polymer": "cellulose", "allomorph": "II", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "shape_correction_clears_face",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12", "Make it an 18-chain fibril instead"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "fibril", "chain_boundary": "finite", "degree_polymerization": 12, "fibril_model": "18-chain"}
+  },
+  {
+    "name": "hundred_residues_not_face",
+    "turns": ["Build a finite cellulose I-beta slab with 100 residues per chain"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 100}
+  },
+  {
+    "name": "slab_length_not_face",
+    "turns": ["Build a finite cellulose I-beta slab DP 12 with slab length 100"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 12, "slab_length": 100}
+  },
+  {
+    "name": "two_hundred_chains_not_face",
+    "turns": ["Build a finite cellulose I-beta fibril DP 12 with 200 chains"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "fibril", "chain_boundary": "finite", "degree_polymerization": 12}
+  },
+  {
+    "name": "hydration_requires_dry_confirmation",
+    "turns": ["Build a hydrated cellulose I-beta 110 slab DP 12"],
+    "question": ["Hydration is not part of the current CelluloseForge build schema; should this request generate only the dry cellulose structure?"]
+  },
+  {
+    "name": "hydration_confirmed_dry",
+    "turns": ["Build a hydrated cellulose I-beta 110 slab DP 12", "yes, dry only"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "drude_periodic_refusal",
+    "turns": ["Build a periodic-chain cellulose I-beta 110 slab with Drude for OpenMM"],
+    "refusal": "use finite chains"
+  },
+  {
+    "name": "amoeba_bulk_refusal",
+    "turns": ["Build a cellulose I-beta bulk crystal with AMOEBA for OpenMM"],
+    "refusal": "runnable assistant builds are"
+  },
+  {
+    "name": "drude_chitin_refusal",
+    "turns": ["Build a finite alpha-chitin 100 slab DP 8 with Drude for NAMD"],
+    "refusal": "currently supports only"
+  },
+  {
+    "name": "unknown_slash_command",
+    "turns": ["/construct"],
+    "refusal": "Unknown command"
+  },
+  {
+    "name": "missing_allomorph_question",
+    "turns": ["Build a cellulose slab"],
+    "question": ["Which cellulose, chitin or mannan allomorph should be built?"]
+  },
+  {
+    "name": "missing_shape_question",
+    "turns": ["Build coordinate-only cellulose I-beta"],
+    "question": ["Which shape should be built: unit cell, bulk, crystal, slab or fibril?"]
+  },
+  {
+    "name": "two_force_fields_refusal",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and GLYCAM"],
+    "refusal": "name only one force field"
+  },
+  {
+    "name": "restraint_selector_question",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and restrain ring atoms"],
+    "question": ["Which chain IDs or layer IDs should be restrained?"]
+  },
+  {
+    "name": "yes_answers_drude_boundary",
+    "turns": ["Build a cellulose I-beta 110 slab DP 12 with Drude for OpenMM", "yes"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm-drude", "engines": ["openmm"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "plain_layers_answer_restraint_question",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and restrain ring atoms", "layers 1 and 2"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2], "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"]}
+  },
+  {
+    "name": "remove_restraints_later",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36; restrain layers 1 and 2", "Remove all restraints"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "add_restraints_after_none",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and no restraints", "Restrain layers 1 and 2"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2]}
+  },
+  {
+    "name": "periodic_boundary_conditions_not_chains",
+    "turns": ["Build a cellulose I-beta 110 slab DP 12 with periodic boundary conditions"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "glycam_amber_force_field_not_engine",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with GLYCAM, an AMBER force field, for GROMACS"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "glycam", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0]}
+  },
+  {
+    "name": "ambiguous_not_for_namd",
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36, not for NAMD but for OpenMM"],
+    "question": ["Should output be written for NAMD?"]
+  },
+  {
+    "name": "tutorial_buildable_slab_dialogue",
+    "turns": ["I want a cellulose surface.", "I-beta, face 110, finite chains, DP 12, 4 chains per layer, 4 layers, and 12 angstrom longitudinal padding.", "CHARMM36 and GROMACS."],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "engines": ["gromacs"], "degree_polymerization": 12, "face": [1, 1, 0], "layers": 4, "chains_per_layer": 4, "padding_longitudinal": 12}
+  },
+  {
+    "name": "assistant_docs_buildable_slab_dialogue",
+    "turns": ["I want a cellulose surface.", "I-beta, face 110, finite chains with DP 12, 4 chains per layer, 4 layers, and 12 angstrom longitudinal padding."],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "degree_polymerization": 12, "face": [1, 1, 0], "layers": 4, "chains_per_layer": 4, "padding_longitudinal": 12}
+  }
+]

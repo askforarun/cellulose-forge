@@ -1,0 +1,456 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\definecolor{cfblue}{HTML}{173F5F}
+\definecolor{cfteal}{HTML}{168C86}
+\definecolor{cflight}{HTML}{EEF6F5}
+\definecolor{cfcode}{HTML}{F3F5F7}
+
+\setbeamercolor{normal text}{fg=black,bg=white}
+\setbeamercolor{frametitle}{fg=white,bg=cfblue}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{subtitle}{fg=white}
+\setbeamercolor{structure}{fg=cfblue}
+\setbeamercolor{block title}{fg=white,bg=cfteal}
+\setbeamercolor{block body}{fg=black,bg=cflight}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{%
+  \leavevmode\hbox{%
+    \begin{beamercolorbox}[wd=.86\paperwidth,ht=2.5ex,dp=1.1ex,leftskip=1ex]{author in head/foot}%
+      \color{cfblue}\scriptsize CelluloseForge with AI agents
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=.14\paperwidth,ht=2.5ex,dp=1.1ex,center]{date in head/foot}%
+      \color{cfblue}\scriptsize\insertframenumber/\inserttotalframenumber
+    \end{beamercolorbox}}
+}
+
+\lstdefinestyle{shell}{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{cfcode},
+  frame=single,
+  rulecolor=\color{cfblue!25},
+  breaklines=true,
+  showstringspaces=false,
+  columns=fullflexible,
+  keepspaces=true
+}
+
+\title{CelluloseForge with AI agents}
+\subtitle{A simple, safe workflow}
+\author{Arun Srikanth Sridhar}
+\date{}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \centering
+  \includegraphics[width=\paperwidth,height=0.54\paperheight,keepaspectratio]{../../docs/assets/celluloseforge-force-fields-banner.png}
+  \vspace{-0.08cm}
+  \begin{beamercolorbox}[wd=\paperwidth,sep=0cm,center]{frametitle}
+    \vspace{0.5cm}
+    {\bfseries\LARGE CelluloseForge with AI agents}\par
+    \vspace{0.22cm}
+    {\large Install, converse, review, and build safely}\par
+    \vspace{0.22cm}
+    {\normalsize\bfseries Arun Srikanth Sridhar}\par
+    \vspace{0.55cm}
+  \end{beamercolorbox}
+\end{frame}
+
+\begin{frame}{What can CelluloseForge do?}
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.48\textheight,keepaspectratio]{celluloseforge-capabilities-v1.png}
+  \vspace{-0.12cm}
+  \footnotesize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.32\textwidth}
+      \begin{block}{Build}
+        Cellulose and chitin crystals, slabs, and fibrils; choose allomorph, face, chain length, size, and restraints.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{block}{Force fields}
+        CHARMM36, GLYCAM, OpenFF Sage, OPLS-AA, OPLS-AA-SEI; CHARMM Drude and AMOEBA polarization.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{block}{MD engines and access}
+        GROMACS, OpenMM, LAMMPS, NAMD, and Amber; use the CLI, coding agents, local AI, or MCP tools.
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{0.02cm}
+  \scriptsize Polarizable output is limited to finite cellulose slabs and fibrils. CHARMM Drude supports NAMD and OpenMM; AMOEBA supports OpenMM.
+\end{frame}
+
+\begin{frame}{I$\beta$ bulk benchmark}
+  \scriptsize
+  Mean lattice differences from the diffraction reference, using
+  \textbf{simulation minus experiment}:
+  \vspace{0.15cm}
+  \begin{center}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Force field & $\Delta a$ & $\Delta b$ & $\Delta c$ & $\Delta\gamma$ & $\Delta V$ \\
+    \midrule
+    GLYCAM06j-1 & $-2.08\%$ & $+0.22\%$ & $+3.88\%$ & $+0.70^\circ$ & $+1.80\%$ \\
+    CHARMM36 & $+1.43\%$ & $+1.59\%$ & $+0.67\%$ & $+1.72^\circ$ & $+3.33\%$ \\
+    OpenFF Sage 2.3 & $-0.68\%$ & $-1.38\%$ & $+1.71\%$ & $+0.26^\circ$ & $-0.43\%$ \\
+    OPLS-AA & $+2.28\%$ & $-0.74\%$ & $+0.56\%$ & $+2.67^\circ$ & $+1.44\%$ \\
+    OPLS-AA-SEI & $+0.21\%$ & $-1.16\%$ & $+0.30\%$ & $+0.44^\circ$ & $-0.75\%$ \\
+    \bottomrule
+  \end{tabular}
+  \end{center}
+  \begin{block}{Scope and evidence}
+    4$\times$4$\times$3 anhydrous I$\beta$, three replicas, 300 K and 1 bar,
+    with 100 ns production per replica. This is a descriptive lattice-retention
+    benchmark, not a universal force-field ranking.
+  \end{block}
+  \footnotesize Distributed evidence: \texttt{validation/results/}
+  \texttt{ibeta\_bulk\_lattice\_summary.json}. Per-replica data and trajectories are not distributed.
+\end{frame}
+
+\begin{frame}{What the AI does and does not do}
+  \footnotesize
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{The AI will}
+        \begin{itemize}
+          \item Turn a conversation into a structured build proposal.
+          \item Ask for scientific choices required to make the stated request unambiguous.
+          \item Preserve stated allomorph, geometry, force field, engine, and restraint settings.
+          \item Refuse known unsupported combinations instead of silently changing them.
+          \item Show the complete proposal for review before building.
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{The AI will not}
+        \begin{itemize}
+          \item Bypass CelluloseForge compatibility and geometry checks.
+          \item Replace scientific review by the user.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+  \begin{block}{Final authority}
+    The AI proposes. Deterministic guardrails and the CelluloseForge CLI validate. You approve the scientific design.
+  \end{block}
+\end{frame}
+
+\begin{frame}{What this tutorial shows}
+  \Large
+  \begin{enumerate}
+    \item Install CelluloseForge.
+    \item Choose the easiest interface for your setup.
+    \item Describe the cellulose system in plain language.
+    \item Review the request and generated build report.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}[fragile]{Step 1: install CelluloseForge}
+  \begin{lstlisting}[style=shell]
+# Create an isolated Python environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install CelluloseForge
+python -m pip install --upgrade pip
+python -m pip install cellulose-forge
+
+# Confirm that it works
+cellulose-forge --help
+cellulose-forge chat --help
+cellulose-forge-mcp --help
+  \end{lstlisting}
+  \begin{alertblock}{Recording gate}
+    Record these commands only after the PyPI release containing the chat and MCP entry points. Version 1.4.0 does not contain them.
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Choose your interface}
+  \small
+  \begin{tabular}{@{}p{0.29\textwidth}p{0.27\textwidth}p{0.34\textwidth}@{}}
+    \toprule
+    What you use & Start here & Do you need MCP? \\
+    \midrule
+    Codex or Claude Code in the repository & Talk directly to the agent & Optional \\
+    GitHub Copilot in VS Code & Connect the MCP server & Yes, for typed tools \\
+    Free local AI & Start local chat & No \\
+    No AI & Run the normal CLI & No \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.5cm}
+  \begin{block}{One scientific backend}
+    Every route uses the same CelluloseForge construction and validation rules.
+  \end{block}
+\end{frame}
+
+\begin{frame}{The example used throughout}
+  \Large
+  \begin{block}{Request}
+    Build a finite cellulose I$\beta$ (110) slab with DP 12, four chains per layer,
+    four layers, and 12 \AA{} longitudinal padding using CHARMM36 for GROMACS.
+  \end{block}
+  \vspace{0.35cm}
+  \normalsize
+  The same request works with a coding agent, Copilot, local Ollama chat, or the normal CLI.
+\end{frame}
+
+\begin{frame}[fragile]{Path 1: Codex or Claude Code}
+  \begin{lstlisting}[style=shell]
+You> Use CelluloseForge to propose a finite
+     cellulose I-beta (110) slab with DP 12,
+     4 chains per layer, 4 layers, 12 angstrom
+     longitudinal padding, CHARMM36 and GROMACS.
+     Do not build until I approve.
+  \end{lstlisting}
+  \begin{itemize}
+    \item The agent can inspect the repository and run the CLI directly.
+    \item MCP is optional in this situation.
+    \item Ask to see the complete request before approving the build.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Path 2: GitHub Copilot with MCP}
+  \begin{lstlisting}[style=shell]
+# Install CelluloseForge
+pip install cellulose-forge
+
+# The MCP command is installed automatically
+cellulose-forge-mcp --help
+  \end{lstlisting}
+  In VS Code:
+  \begin{enumerate}
+    \item Open the Command Palette.
+    \item Select \textbf{MCP: Add Server}.
+    \item Choose \textbf{Command (stdio)}.
+    \item Enter \verb|cellulose-forge-mcp --workspace ~/cf-builds|.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}[fragile]{Copilot conversation}
+  \begin{lstlisting}[style=shell]
+You> Propose a finite cellulose I-beta (110)
+     slab with DP 12, 4 chains per layer,
+     4 layers, 12 angstrom longitudinal padding,
+     CHARMM36 and GROMACS.
+     Do not build until I approve.
+
+Copilot> [calls CelluloseForge MCP tools]
+         Here is the validated request ...
+
+You> Build it in ibeta_110_dp12.
+  \end{lstlisting}
+  Copilot handles the conversation. CelluloseForge creates
+  \texttt{\textasciitilde/cf-builds/ibeta\_110\_dp12} inside the configured MCP workspace.
+\end{frame}
+
+\begin{frame}{Path 3: free local AI}
+  \begin{enumerate}
+    \item Install Ollama on your computer.
+    \item Download one free local model.
+    \item Confirm that Ollama can see the model.
+    \item Start the CelluloseForge conversation.
+  \end{enumerate}
+  \begin{block}{What runs where?}
+    Ollama runs the AI model locally. CelluloseForge checks the scientific request and controls the build.
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Install a free local agent}
+  \begin{enumerate}
+    \item Download and install Ollama from \url{https://ollama.com/download}.
+    \item Open Ollama once after installation.
+    \item Download one model:
+  \end{enumerate}
+  \begin{lstlisting}[style=shell]
+# Recommended tested option for this tutorial
+ollama pull qwen3:8b
+
+# Smaller alternative (may be slower on long turns)
+ollama pull nemotron-3-nano:4b
+
+# Confirm the model is available
+ollama list
+  \end{lstlisting}
+  \begin{block}{Choose one}
+    You do not need both models. Qwen 8B is used for the recorded workflow because it completes the full dialogue reliably.
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Start the CelluloseForge conversation}
+  \begin{lstlisting}[style=shell]
+cellulose-forge chat \
+  --model qwen3:8b \
+  --workspace ~/cf-builds
+  \end{lstlisting}
+  \begin{block}{Now talk normally}
+    Describe the system in ordinary language. CelluloseForge asks for missing scientific details before proposing a build.
+  \end{block}
+  \begin{alertblock}{No raw Ollama prompt is needed}
+    CelluloseForge manages the local model and applies its scientific guardrails behind the conversation.
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}[fragile]{Local chat example}
+  \begin{lstlisting}[style=shell,basicstyle=\ttfamily\footnotesize]
+You> I want a cellulose surface.
+Assistant> Which allomorph should be built?
+You> I-beta, face 110, finite chains, DP 12,
+     4 chains per layer, 4 layers, and 12
+     angstrom longitudinal padding.
+Assistant> Here is the validated coordinate-only
+           proposal. No files have been written ...
+You> CHARMM36 and GROMACS.
+Assistant> Here is the updated validated proposal
+           awaiting explicit approval ...
+You> yes
+Assistant> Build completed successfully.
+           ... -> builds/build_<id>
+  \end{lstlisting}
+  \small The assistant lines are abbreviated. It remembers earlier answers and builds only
+  after the user explicitly approves the complete validated proposal.
+\end{frame}
+
+\begin{frame}[fragile]{Read the declared limitations}
+  \begin{lstlisting}[style=shell]
+# Inside local chat
+You> /limits
+
+# Outside chat
+cellulose-forge limitations
+cellulose-forge limitations --force-field charmm-drude
+  \end{lstlisting}
+  \begin{itemize}
+    \item General limitations appear when chat starts.
+    \item Every proposal lists limitations specific to its force field, polymer, shape, and engine.
+    \item Review the limitations before explicitly approving a local-chat or MCP build.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Polarizable requests}
+  \large
+  \begin{itemize}
+    \item \textbf{CHARMM Drude:} finite-chain cellulose slabs and fibrils for NAMD, OpenMM, or both.
+    \item \textbf{AMOEBA:} finite-chain cellulose slabs and fibrils for OpenMM.
+    \item External parameter locations are trusted configuration, never choices made by the AI model.
+    \item Periodic polarizable chains and unsupported engines are refused.
+  \end{itemize}
+  \vspace{0.15cm}
+  \begin{block}{Same conversational workflow}
+    State the polarizable force field and engine normally; CelluloseForge asks for anything missing.
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Path 4: normal CLI}
+  \begin{lstlisting}[style=shell]
+cellulose-forge build \
+  --polymer cellulose \
+  --allomorph I-beta \
+  --shape slab --face 1 1 0 \
+  --chain-boundary finite \
+  --degree-polymerization 12 \
+  --padding-longitudinal 12 \
+  --chains-per-layer 4 \
+  --layers 4 \
+  --force-field charmm36 \
+  --md-engine gromacs \
+  --output ibeta_110_dp12
+  \end{lstlisting}
+  The CLI remains the simplest option for scripts and reproducible automation.
+\end{frame}
+
+\begin{frame}{Review before building}
+  \Large
+  Confirm these values:
+  \vspace{0.25cm}
+  \begin{itemize}
+    \item polymer (material, such as cellulose or chitin) and allomorph (crystal form, such as I$\beta$ or II);
+    \item shape and Miller face;
+    \item finite or periodic chains and DP;
+    \item force field and MD engine;
+    \item restraints, dimensions, and output location.
+  \end{itemize}
+  \begin{block}{Important}
+    Missing information should produce a question. Unsupported combinations should be refused.
+  \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Check the generated result}
+  \begin{lstlisting}[style=shell]
+cd ibeta_110_dp12
+ls
+cat build_report.json
+  \end{lstlisting}
+  Check:
+  \begin{itemize}
+    \item atom count and box dimensions;
+    \item force field, engine, and parameter provenance;
+    \item validation results and warnings;
+    \item the expected coordinate and topology files.
+  \end{itemize}
+  \small For the CHARMM36/GROMACS example, \texttt{build\_report.json} is inside
+  the output directory.
+\end{frame}
+
+\begin{frame}{Troubleshooting}
+  \large
+  \begin{tabular}{@{}p{0.34\textwidth}p{0.56\textwidth}@{}}
+    \toprule
+    Problem & First check \\
+    \midrule
+    Copilot cannot see tools & Run \textbf{MCP: List Servers} in VS Code \\
+    Local chat cannot connect & Run \texttt{ollama list} and start Ollama \\
+    Build is refused & Read the capability message and answer missing choices \\
+    Output looks unexpected & Inspect \texttt{build\_report.json} before running MD \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{The complete workflow}
+  \Large
+  \begin{enumerate}
+    \item Choose the interface.
+    \item Describe the system.
+    \item Review the validated request.
+    \item Type \texttt{yes} in local chat, execute the reviewed CLI command, or approve the MCP tool call.
+    \item Inspect \texttt{build\_report.json}.
+  \end{enumerate}
+  \vspace{0.4cm}
+  \begin{block}{The key idea}
+    Talk naturally. Let CelluloseForge enforce the science.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Resources}
+  \large
+  \begin{itemize}
+    \item Repository: \url{https://github.com/askforarun/cellulose-forge}
+    \item Main documentation: \texttt{README.md}
+    \item Local chat guide: \texttt{docs/assistant.md}
+    \item MCP guide: \texttt{docs/mcp.md}
+    \item Validation protocols: \texttt{validation/}
+    \item Validation results: \texttt{validation/results/}
+    \item Every generated system: \texttt{build\_report.json}
+  \end{itemize}
+\end{frame}
+
+{
+\setbeamercolor{background canvas}{bg=cfblue}
+\begin{frame}[plain]
+  \centering
+  \vfill
+  {\color{white}\bfseries\fontsize{34}{40}\selectfont Thank you}\par
+  \vspace{0.55cm}
+  {\color{white}\LARGE Questions?}\par
+  \vfill
+\end{frame}
+}
+
+\end{document}

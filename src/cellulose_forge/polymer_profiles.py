@@ -8,10 +8,16 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ForceFieldCapability:
-    """Shapes and MD engines supported by one polymer/force-field pair."""
+    """Shapes and MD engines supported by one polymer/force-field pair.
+
+    ``finite_only_engines`` lists engines whose output exists only for finite
+    chains. The builders enforce this themselves; the field declares it so
+    capability queries (CLI, MCP) can state it without inferring it.
+    """
 
     shapes: frozenset[str]
     engines: frozenset[str]
+    finite_only_engines: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
             "glycam": ForceFieldCapability(
                 _CELLULOSE_FORCE_FIELD_SHAPES,
                 frozenset({"gromacs", "amber", "openmm", "lammps"}),
+                finite_only_engines=frozenset({"amber"}),
             ),
             "charmm36": ForceFieldCapability(
                 _CELLULOSE_FORCE_FIELD_SHAPES,
@@ -80,6 +87,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
             "glycam": ForceFieldCapability(
                 _CHITIN_FORCE_FIELD_SHAPES,
                 frozenset({"gromacs", "amber", "openmm", "lammps"}),
+                finite_only_engines=frozenset({"amber"}),
             ),
             "charmm36": ForceFieldCapability(
                 _CHITIN_FORCE_FIELD_SHAPES,
