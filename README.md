@@ -12,7 +12,7 @@
 
 [Quick start](#quick-start) ·
 [AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf) ·
-[Interactive Jupyter tutorial](tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
+[Interactive Jupyter tutorial](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
 [Cross-engine validation](#-cross-engine-validation-one-model-one-energy) ·
 [Full tutorial](docs/tutorial.md) ·
 [Validation details](#validation) ·
@@ -33,6 +33,11 @@
 > evidence and the non-AI command-line route.
 > `cellulose-forge chat` is a local AI agent powered by an Ollama model and
 > constrained by CelluloseForge's deterministic scientific rules.
+>
+> Prefer an interactive structure demonstration? Open the
+> **[Jupyter cellulose-building and visualization tutorial](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb)**
+> and follow its
+> **[dedicated-environment setup](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/README.md)**.
 
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
