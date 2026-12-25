@@ -1,0 +1,36 @@
+# Limitations
+
+<!-- Generated from src/cellulose_forge/limitations.py by
+     `cellulose-forge limitations --markdown`; do not edit by hand. -->
+
+What CelluloseForge does not do, has not validated, or needs from the user. People and AI agents should read this before describing a build. Polymers: cellulose, chitin, mannan.
+
+The same list is available from the command line (`cellulose-forge limitations`, optionally `--force-field` or `--polymer`, `--json` for machine-readable output) and from the MCP server (`list_capabilities` with `limits=true`).
+
+## Stable refusal codes
+
+Selected CLI refusals begin with a stable code in square brackets. MCP returns the same value in its structured `code` field. The initial compatibility layer covers these categories; other refusals remain human-readable but uncoded.
+
+| Code | Meaning |
+|---|---|
+| `CF_POLARIZABLE_SCOPE` | The requested polymer, shape or build scope is unsupported by the polarizable force field. |
+| `CF_CHAIN_BOUNDARY_SCOPE` | The requested finite or periodic chain boundary is unsupported for this build. |
+| `CF_ENGINE_FORCE_FIELD_MISMATCH` | The requested MD engine and force-field combination is unsupported or incomplete. |
+
+| Code | Applies to | Limitation |
+|---|---|---|
+| `polymer_only` | all builds | Builds contain the polymer only. There is no option to add water, ions or other molecules; solvate with the MD engine's own tools. |
+| `inputs_not_production` | all builds | CelluloseForge writes structures, topologies and starting run inputs. It does not run production MD, and the generated run inputs are starting points, not protocols. |
+| `accuracy_not_validated` | all builds | Validation covers correct construction and cross-engine energy agreement, not force-field accuracy. Do not describe any build as an accuracy-validated model. |
+| `launch_configuration` | all builds | Executables and external parameter locations are launch configuration. An agent cannot set them through tool arguments and must not guess paths. |
+| `lattice_benchmark_scope` | cellulose, charmm36, glycam, openff, opls-aa, opls-aa-sei | The only accuracy-related benchmark is the anhydrous I-beta bulk lattice. It does not validate hydration, mechanics, other allomorphs, slabs or fibrils, and its per-replica data are not distributed. |
+| `benchmark_stability_scope` | charmm36, glycam, openff, opls-aa, opls-aa-sei | Long-time stability is not validated beyond the scoped anhydrous I-beta bulk benchmark; engine smoke and regression runs for other systems are short. |
+| `stability_untested` | amoeba, charmm-drude | Production-length stability is not established; only short engine smoke or regression runs have been performed. |
+| `unit_cell_coordinate_only` | unit-cell | A single unit cell is coordinate-only. Use a periodic bulk crystal for force-field output. |
+| `mannan_coordinate_only` | mannan | Mannan I is coordinate-only: unit cell, bulk and crystal, with no force field. |
+| `chitin_scope` | chitin | Chitin has no fibril builder and no OPLS, CHARMM Drude or AMOEBA output. |
+| `amber_finite_glycam_only` | amber | Amber output exists only for finite GLYCAM chains. |
+| `namd_charmm_only` | namd | NAMD output exists only for CHARMM36 and CHARMM Drude; CHARMM36 NAMD output needs the canonical CHARMM carbohydrate parameter file. |
+| `drude_scope` | charmm-drude | CHARMM Drude: cellulose only, NAMD or OpenMM. Runnable output is finite-chain slabs and fibrils; periodic chains are construction-only. Needs user-supplied pinned Drude 2023 toppar streams. Evidence is finite-system engine regressions and matched NAMD-OpenMM polarization-response energies, not accuracy. |
+| `amoeba_scope` | amoeba | AMOEBA: cellulose only, OpenMM only, finite-chain slabs and fibrils. Needs a user-supplied audited parameter source. Evidence is construction and OpenMM finite-energy smoke checks only; there is no independent Tinker energy comparison. |
+| `assistant_explicit_approval` | assistant | The local chat assistant requires explicit approval before building. Approved builds run through CelluloseForge's validated builder in the configured workspace. |

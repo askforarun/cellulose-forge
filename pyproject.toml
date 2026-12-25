@@ -33,6 +33,8 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Chemistry",
 ]
 dependencies = [
+  "filelock>=4.2,<5",
+  "mcp>=2.3,<3",
   "numpy>=1.26,<2.3",
 ]
 
@@ -63,6 +65,7 @@ all-python-engines = [
 
 [project.scripts]
 cellulose-forge = "cellulose_forge.cli:main"
+cellulose-forge-mcp = "cellulose_forge.mcp_server.server:main"
 
 [project.urls]
 Documentation = "https://github.com/askforarun/cellulose-forge#readme"
@@ -122,3 +125,8 @@ select = ["B", "C4", "E", "F", "I", "N", "PERF", "PIE", "PL", "PTH", "RUF", "UP"
 python_version = "3.11"
 strict = true
 packages = ["cellulose_forge"]
+
+# Keep optional transitive runtime modules from weakening strict project typing.
+[[tool.mypy.overrides]]
+module = ["mcp", "mcp.*", "mcp_types", "mcp_types.*", "anyio", "anyio.*"]
+ignore_missing_imports = true

@@ -64,6 +64,14 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy src
       - run: uv run python validation/release_gate.py
+      - name: MCP server tests and token budgets (no skips)
+        run: |
+          set -o pipefail
+          uv sync --extra dev
+          uv run pytest tests/unit/test_mcp_core.py tests/unit/test_mcp_server.py -q -rs | tee mcp-tests.log
+          if grep -q "skipped" mcp-tests.log; then
+            echo "MCP server tests were skipped"; exit 1
+          fi
 
   clean-install:
     strategy:
@@ -82,6 +90,11 @@ jobs:
       - run: uv pip install --python .clean-venv/bin/python dist/*.whl
       - run: .clean-venv/bin/cellulose-forge --version
       - run: .clean-venv/bin/cellulose-forge build --allomorph I-beta --shape unit-cell --output clean-install-unit-cell.pdb
+      - name: Optional MCP extra installs and starts
+        run: |
+          wheel=$(ls dist/*.whl)
+          uv pip install --python .clean-venv/bin/python "${wheel}"
+          .clean-venv/bin/cellulose-forge-mcp --version
 
   gromacs-smoke:
     # Ubuntu 26.04 currently exposes a GROMACS package with unresolved

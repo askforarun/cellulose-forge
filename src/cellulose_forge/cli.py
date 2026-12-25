@@ -17,6 +17,7 @@ from cellulose_forge.amoeba import (
     validate_amoeba_source_directory,
     write_amoeba_system,
 )
+from cellulose_forge.assistant import run_chat
 from cellulose_forge.charmm36 import (
     FiniteCharmm36Topology,
     PeriodicCharmm36Topology,
@@ -68,6 +69,10 @@ from cellulose_forge.glycam_mapping import (
 )
 from cellulose_forge.gromacs import write_glycam_gromacs_system
 from cellulose_forge.lammps import LammpsSystemFiles, write_lammps_system
+from cellulose_forge.limitations import limitations_for
+from cellulose_forge.limitations import render_markdown as render_limitations_markdown
+from cellulose_forge.limitations import render_text as render_limitations_text
+from cellulose_forge.mcp_server.core import ServerConfig
 from cellulose_forge.namd import (
     NamdSystemFiles,
     validate_charmm_parameter_file,
@@ -96,7 +101,12 @@ from cellulose_forge.opls import (
 )
 from cellulose_forge.opls_engines import write_opls_lammps, write_opls_openmm
 from cellulose_forge.polymer_mapping import map_chemically_complete_structure
-from cellulose_forge.polymer_profiles import capability_error, engine_capability_error
+from cellulose_forge.polymer_profiles import (
+    POLYMER_PROFILES,
+    capability_error,
+    engine_capability_error,
+)
+from cellulose_forge.refusals import coded_refusal
 from cellulose_forge.restraints import (
     ChainRestraints,
     group_mapped_chains,
@@ -398,6 +408,25 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     doctor.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
+    limitations = subparsers.add_parser(
+        "limitations",
+        help="list what CelluloseForge does not do, has not validated, or needs from you",
+    )
+    limitations.add_argument("--polymer", choices=sorted(POLYMER_PROFILES))
+    limitations.add_argument(
+        "--force-field",
+        choices=sorted(
+            {name for profile in POLYMER_PROFILES.values() for name in profile.force_fields}
+        ),
+    )
+    limitations_format = limitations.add_mutually_exclusive_group()
+    limitations_format.add_argument(
+        "--json", action="store_true", help="emit machine-readable JSON"
+    )
+    limitations_format.add_argument(
+        "--markdown", action="store_true", help="emit the full docs/limitations.md page"
+    )
+
     forcefield = subparsers.add_parser(
         "forcefield", help="install or locate supported force-field data"
     )
@@ -415,12 +444,70 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "path", help="print the installed path of a supported force field"
     )
     forcefield_path.add_argument("name", choices=["charmm36"])
+    chat = subparsers.add_parser(
+        "chat", help="start a guarded conversation with a local Ollama model"
+    )
+    chat.add_argument("--model", default="qwen3:8b", help="installed Ollama model name")
+    chat.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    chat.add_argument(
+        "--allow-remote-ollama",
+        action="store_true",
+        help="permit a non-local Ollama URL; conversation text then leaves this machine",
+    )
+    chat.add_argument(
+        "--workspace",
+        type=Path,
+        default=Path.cwd() / "cellulose-forge-builds",
+        help="directory in which approved chat builds are created",
+    )
+    chat.add_argument("--charmm-parameter-file", type=Path)
+    chat.add_argument("--charmm-force-field-directory", type=Path)
+    chat.add_argument("--drude-toppar-directory", type=Path)
+    chat.add_argument("--amoeba-source-directory", type=Path)
+    chat.add_argument("--openmm-python")
+    chat.add_argument("--parmed-python")
+    chat.add_argument("--tleap-executable", default="tleap")
+    chat.add_argument("--namd-executable", default="namd3")
+    chat.add_argument("--build-timeout", type=float, default=3600.0)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
     """Run the command-line interface."""
     args = build_parser().parse_args(argv)
+    if args.command == "chat":
+        config = ServerConfig(
+            workspace=args.workspace,
+            charmm_parameter_file=args.charmm_parameter_file,
+            charmm_force_field_directory=args.charmm_force_field_directory,
+            drude_toppar_directory=args.drude_toppar_directory,
+            amoeba_source_directory=args.amoeba_source_directory,
+            tleap_executable=args.tleap_executable,
+            parmed_python=args.parmed_python,
+            openmm_python=args.openmm_python,
+            namd_executable=args.namd_executable,
+            build_timeout_seconds=args.build_timeout,
+        )
+        return run_chat(
+            model=args.model,
+            base_url=args.ollama_url,
+            allow_remote=args.allow_remote_ollama,
+            server_config=config,
+        )
+    if args.command == "limitations":
+        if args.markdown:
+            print(render_limitations_markdown(), end="")
+            return 0
+        limits = limitations_for(force_field=args.force_field, polymer=args.polymer, audience="cli")
+        if args.json:
+            print(
+                json.dumps(
+                    [{"code": limit.code, "summary": limit.summary} for limit in limits], indent=2
+                )
+            )
+        else:
+            print(render_limitations_text(limits))
+        return 0
     if args.command == "forcefield":
         if args.forcefield_command == "install":
             installed = install_charmm36(archive_path=args.archive)
@@ -464,7 +551,14 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
             args.chain_boundary,
         )
         if unsupported is not None:
-            build_parser().error(unsupported)
+            code = (
+                "CF_CHAIN_BOUNDARY_SCOPE"
+                if "periodic chains" in unsupported or "finite chains" in unsupported
+                else "CF_POLARIZABLE_SCOPE"
+                if args.force_field in {"charmm-drude", "amoeba"}
+                else None
+            )
+            build_parser().error(coded_refusal(code, unsupported) if code else unsupported)
         if args.shape != "fibril" and any(
             value is not None for value in (args.padding_x, args.padding_y)
         ):
@@ -612,7 +706,7 @@ def _resolve_md_engines(args: argparse.Namespace, parser: argparse.ArgumentParse
 
     unsupported = engine_capability_error(args.polymer, args.force_field, engines)
     if unsupported is not None:
-        parser.error(unsupported)
+        parser.error(coded_refusal("CF_ENGINE_FORCE_FIELD_MISMATCH", unsupported))
 
     args.md_engines = engines
 
@@ -621,14 +715,39 @@ def _validate_amoeba_options(args: argparse.Namespace, parser: argparse.Argument
     """Validate experimental AMOEBA inputs before crystal construction."""
     if args.force_field != "amoeba":
         if args.amoeba_source_directory is not None:
-            parser.error("--amoeba-source-directory requires --force-field amoeba")
+            parser.error(
+                coded_refusal(
+                    "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                    "--amoeba-source-directory requires --force-field amoeba",
+                )
+            )
         return
     if args.amoeba_source_directory is None:
-        parser.error("--force-field amoeba requires --amoeba-source-directory")
+        parser.error(
+            coded_refusal(
+                "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                "--force-field amoeba requires --amoeba-source-directory",
+            )
+        )
     if args.polymer != "cellulose":
-        parser.error("experimental AMOEBA output currently supports native cellulose only")
+        parser.error(
+            coded_refusal(
+                "CF_POLARIZABLE_SCOPE",
+                "experimental AMOEBA output currently supports native cellulose only",
+            )
+        )
     if args.shape not in {"slab", "fibril"} or args.chain_boundary != "finite":
-        parser.error("experimental AMOEBA output currently supports finite slabs and fibrils only")
+        code = (
+            "CF_CHAIN_BOUNDARY_SCOPE"
+            if args.shape in {"slab", "fibril"}
+            else "CF_POLARIZABLE_SCOPE"
+        )
+        parser.error(
+            coded_refusal(
+                code,
+                "experimental AMOEBA output currently supports finite slabs and fibrils only",
+            )
+        )
     if args.allomorph == "I-alpha" and args.shape == "slab":
         parser.error(
             "AMOEBA I-alpha slabs are temporarily unsupported because the shared slab "
@@ -646,28 +765,56 @@ def _validate_amoeba_options(args: argparse.Namespace, parser: argparse.Argument
 def _validate_namd_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Validate NAMD and shared CHARMM Drude inputs before writing output."""
     if args.drude_construction_only and args.force_field != "charmm-drude":
-        parser.error("--drude-construction-only requires --force-field charmm-drude")
+        parser.error(
+            coded_refusal(
+                "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                "--drude-construction-only requires --force-field charmm-drude",
+            )
+        )
     requested = "namd" in args.md_engines
     if args.force_field == "charmm-drude":
         if args.charmm_parameter_file is not None:
-            parser.error("--charmm-parameter-file is not used by --force-field charmm-drude")
+            parser.error(
+                coded_refusal(
+                    "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                    "--charmm-parameter-file is not used by --force-field charmm-drude",
+                )
+            )
         if args.drude_toppar_directory is None:
-            parser.error("--force-field charmm-drude requires --drude-toppar-directory")
+            parser.error(
+                coded_refusal(
+                    "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                    "--force-field charmm-drude requires --drude-toppar-directory",
+                )
+            )
         if args.chain_boundary == "periodic" and not args.drude_construction_only:
             parser.error(
-                "periodic CHARMM Drude chains are construction-only: three lone pairs per "
-                "chain have a host across the periodic boundary; NAMD and OpenMM do not image "
-                "those hosts correctly; pass --drude-construction-only to write only the PSF "
-                "and coordinates"
+                coded_refusal(
+                    "CF_CHAIN_BOUNDARY_SCOPE",
+                    "periodic CHARMM Drude chains are construction-only: three lone pairs per "
+                    "chain have a host across the periodic boundary; NAMD and OpenMM do not "
+                    "image those hosts correctly; pass --drude-construction-only to write only "
+                    "the PSF and coordinates",
+                )
             )
     if args.charmm_parameter_file is not None and not requested:
-        parser.error("--charmm-parameter-file requires --md-engine namd")
+        parser.error(
+            coded_refusal(
+                "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                "--charmm-parameter-file requires --md-engine namd",
+            )
+        )
     if not requested:
         return
     if args.force_field == "charmm-drude":
         return
     if args.charmm_parameter_file is None:
-        parser.error("--md-engine namd requires --charmm-parameter-file")
+        parser.error(
+            coded_refusal(
+                "CF_ENGINE_FORCE_FIELD_MISMATCH",
+                "--md-engine namd requires --charmm-parameter-file",
+            )
+        )
     try:
         validate_charmm_parameter_file(args.charmm_parameter_file)
     except ValueError as error:
