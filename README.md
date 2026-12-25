@@ -11,6 +11,7 @@
 [![Cross-engine agreement](https://img.shields.io/badge/cross--engine%20agreement-%E2%89%A41e--6%20per%20term-brightgreen)](#-cross-engine-validation-one-model-one-energy)
 
 [Quick start](#quick-start) ·
+[AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf) ·
 [Cross-engine validation](#-cross-engine-validation-one-model-one-energy) ·
 [Full tutorial](docs/tutorial.md) ·
 [Validation details](#validation) ·
@@ -19,6 +20,18 @@
 </div>
 
 ![CelluloseForge overview showing supported crystal geometries, force fields, and molecular-dynamics engines](docs/assets/celluloseforge-force-fields-banner.png)
+
+> [!IMPORTANT]
+> ## Start with the illustrated AI-agent tutorial
+>
+> Before using CelluloseForge through local chat, Codex, Claude Code or an MCP
+> client such as GitHub Copilot, first read the
+> **[illustrated AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf)**.
+> It explains installation, supported AI
+> workflows, explicit build approval, scientific limitations, validation
+> evidence and the non-AI command-line route. Its LaTeX source and rebuild
+> instructions are available in the
+> [tutorial folder](tutorials/ai_agents_beamer/README.md).
 
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
