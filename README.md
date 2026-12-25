@@ -12,7 +12,7 @@
 
 [Quick start](#quick-start) ·
 [AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf) ·
-[Interactive Jupyter tutorial](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
+[Run Jupyter tutorial in Colab](https://colab.research.google.com/github/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
 [Cross-engine validation](#-cross-engine-validation-one-model-one-energy) ·
 [Full tutorial](docs/tutorial.md) ·
 [Validation details](#validation) ·
@@ -34,8 +34,9 @@
 > `cellulose-forge chat` is a local AI agent powered by an Ollama model and
 > constrained by CelluloseForge's deterministic scientific rules.
 >
-> Prefer an interactive structure demonstration? Open the
-> **[Jupyter cellulose-building and visualization tutorial](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb)**
+> Prefer an interactive structure demonstration? **[Run the Jupyter
+> cellulose-building and visualization tutorial in Google
+> Colab](https://colab.research.google.com/github/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb)**
 > and follow its
 > **[dedicated-environment setup](https://github.com/askforarun/cellulose-forge/blob/main/tutorials/jupyter/README.md)**.
 

@@ -4,6 +4,12 @@ Open `cellulose_forge_visualization.ipynb` in JupyterLab, Jupyter Notebook or
 VS Code. Use a dedicated environment so the tutorial does not modify an
 OpenFF, AmberTools or other production scientific environment.
 
+For an online executable copy, open the notebook in
+[Google Colab](https://colab.research.google.com/github/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb).
+The first code cell installs CelluloseForge and `py3Dmol` only in Colab's
+temporary runtime. GitHub's notebook preview is static and cannot run the
+interactive 3Dmol.js viewer.
+
 Create and register the environment on macOS with:
 
 ```bash
