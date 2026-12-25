@@ -1493,10 +1493,13 @@ Agents that speak the Model Context Protocol can use CelluloseForge through
 five typed tools (`build`, `list_capabilities`, `check_build`, `doctor`,
 `explain_provenance`) instead of a shell. The server wraps the same validated
 CLI builders and adds no scientific logic; responses are compact summaries
-with build IDs, and generated files stay in a configured workspace.
+with build IDs, and generated files stay in a configured workspace. Agents can
+read the declared limits before acting: `cellulose-forge limitations` on the
+command line, or `list_capabilities` with `limits=true` over MCP; see
+[docs/limitations.md](docs/limitations.md).
 
 ```bash
-pip install "cellulose-forge[mcp]"
+pip install cellulose-forge
 cellulose-forge-mcp --workspace ~/cf-builds
 ```
 
@@ -1505,17 +1508,18 @@ the measured token budgets.
 
 ### Local AI build assistant
 
-`cellulose-forge-assistant` can translate a natural-language request into a
-reviewable build proposal using deterministic request extraction plus a local
-Ollama model for explanations. It never runs a build, chooses an output path
-or overwrites files. Explicit scientific choices are pinned and checked again
-after generation; unsupported or underspecified requests are refused or
-returned with questions.
+`cellulose-forge chat` starts a guarded conversation backed by a local Ollama
+model. Describe the system naturally, answer follow-up questions, and review
+the validated proposal. CelluloseForge manages the model, deterministic
+request extraction and scientific guardrails behind the conversation. It
+never runs a build, chooses an output path or overwrites files.
+The guarded schema includes the non-polarizable backends plus runnable finite
+CHARMM Drude (NAMD/OpenMM) and AMOEBA (OpenMM) cellulose slabs and fibrils.
+External polarizable parameter locations are never selected by the model.
 
 ```bash
 ollama pull qwen3:8b
-cellulose-forge-assistant \
-  "Build a finite cellulose I-beta (110) slab with DP 12"
+cellulose-forge chat --model qwen3:8b
 ```
 
 The default endpoint is loopback-only. A non-local Ollama endpoint is refused

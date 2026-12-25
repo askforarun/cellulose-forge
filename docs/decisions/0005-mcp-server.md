@@ -18,16 +18,17 @@ predictable responses.
 
 ## Decision
 
-Ship an optional stdio MCP server, `cellulose-forge-mcp`, installed with
-`pip install "cellulose-forge[mcp]"`. It is a thin adapter: every build runs
+Ship a stdio MCP server, `cellulose-forge-mcp`, with the standard
+`pip install cellulose-forge` installation. It is a thin adapter: every build runs
 the existing `cellulose-forge build` command in a subprocess. The server
 contains no construction, force-field, engine-output or validation logic and
 does not change any of them. Capability answers are derived from
 `polymer_profiles.POLYMER_PROFILES` and `capability_error`; environment answers
 reuse `doctor.run_diagnostics`.
 
-The scientific core keeps depending only on NumPy. The MCP SDK (`mcp>=2.3,<3`)
-is imported only by `cellulose_forge.mcp_server.server`.
+The MCP SDK (`mcp>=2.3,<3`) and workspace lock (`filelock>=4.2,<5`) are standard
+package dependencies. The SDK is imported only by
+`cellulose_forge.mcp_server.server`, so ordinary CLI startup does not initialize it.
 
 ### Tools
 
@@ -89,7 +90,7 @@ request lengthens the digest. The registry is
 
 Separate MCP clients usually launch separate server processes, so a workspace
 may be shared. Registry transactions take a thread lock and a cross-process
-file lock (`filelock`, part of the `[mcp]` extra) on
+file lock (`filelock`, part of the standard installation) on
 `.cellulose_forge_mcp/workspace.lock`. The lock is held only for short
 transactions, never for a whole build:
 
@@ -158,6 +159,7 @@ compact JSON. CI enforces:
 | Item | Budget (tokens) |
 |---|---|
 | all five tool definitions | 1,500 |
+| server limitation instructions | 300 |
 | `build` summary | 350 |
 | filtered `list_capabilities` | 400 |
 | `check_build` summary | 250 |
@@ -166,6 +168,9 @@ compact JSON. CI enforces:
 | error response | 150 |
 
 A recorded six-build session test fails if any call exceeds its budget.
+The current tool definitions are 967 estimated tokens and the limitation
+instructions are 234; filtered `limits=true` responses share the 400-token
+`list_capabilities` budget.
 
 ## Alternatives considered
 

@@ -143,6 +143,8 @@ class ServerConfig:
     workspace: Path
     charmm_parameter_file: Path | None = None
     charmm_force_field_directory: Path | None = None
+    drude_toppar_directory: Path | None = None
+    amoeba_source_directory: Path | None = None
     tleap_executable: str = "tleap"
     parmed_python: str | None = None
     openmm_python: str | None = None
@@ -356,7 +358,7 @@ class Workspace:
         # Threads of one server share the thread lock; separate server processes
         # (one per MCP client) share the workspace file lock.
         self._thread_lock = threading.Lock()
-        # filelock ships with the [mcp] extra; import it here so that importing this
+        # Import filelock here so that importing this
         # module never fails, and the launcher can print the install hint instead.
         from filelock import FileLock, Timeout  # noqa: PLC0415
 
@@ -734,11 +736,57 @@ class CelluloseForgeMCP:
 
     def _check_server_configuration(self, request: Mapping[str, Any]) -> None:
         """Refuse requests that need launch-time configuration the server lacks."""
-        if "namd" in request.get("engines", []) and self.config.charmm_parameter_file is None:
+        from cellulose_forge.limitations import POLARIZABLE_SCOPES  # noqa: PLC0415
+
+        force_field = request.get("force_field")
+        scope = POLARIZABLE_SCOPES.get(str(force_field))
+        if scope is not None:
+            if request.get("polymer", "cellulose") not in scope.polymers:
+                choices = ", ".join(sorted(scope.polymers))
+                raise ToolError("refused", f"{force_field} currently supports only: {choices}")
+            if request.get("shape") not in scope.shapes:
+                choices = ", ".join(sorted(scope.shapes))
+                raise ToolError(
+                    "refused",
+                    f"{force_field} agent builds support only these shapes: {choices}",
+                )
+            boundary = request.get("chain_boundary")
+            if boundary is not None and boundary not in scope.chain_boundaries:
+                choices = ", ".join(sorted(scope.chain_boundaries))
+                raise ToolError(
+                    "refused",
+                    f"{force_field} periodic-chain output is construction-only and is not "
+                    "exposed through MCP",
+                    f"use chain_boundary={choices}",
+                )
+            requested_engines = set(request.get("engines", []))
+            unsupported_engines = requested_engines.difference(scope.engines)
+            if unsupported_engines:
+                choices = ", ".join(sorted(scope.engines))
+                raise ToolError(
+                    "refused", f"{force_field} MCP builds support only these engines: {choices}"
+                )
+        if (
+            force_field == "charmm36"
+            and "namd" in request.get("engines", [])
+            and self.config.charmm_parameter_file is None
+        ):
             raise ToolError(
                 "refused",
                 "NAMD output needs the canonical CHARMM carbohydrate parameter file",
                 "restart the MCP server with --charmm-parameter-file",
+            )
+        if force_field == "charmm-drude" and self.config.drude_toppar_directory is None:
+            raise ToolError(
+                "refused",
+                "CHARMM Drude output needs the pinned 2023 toppar streams",
+                "restart the MCP server with --drude-toppar-directory",
+            )
+        if force_field == "amoeba" and self.config.amoeba_source_directory is None:
+            raise ToolError(
+                "refused",
+                "AMOEBA output needs the audited parameter source directory",
+                "restart the MCP server with --amoeba-source-directory",
             )
 
     def _cli_arguments(self, request: Mapping[str, Any], output: Path) -> list[str]:
@@ -762,6 +810,10 @@ class CelluloseForgeMCP:
             arguments.extend(
                 ("--charmm-force-field-directory", str(config.charmm_force_field_directory))
             )
+        if force_field == "charmm-drude" and config.drude_toppar_directory is not None:
+            arguments.extend(("--drude-toppar-directory", str(config.drude_toppar_directory)))
+        if force_field == "amoeba" and config.amoeba_source_directory is not None:
+            arguments.extend(("--amoeba-source-directory", str(config.amoeba_source_directory)))
         if force_field == "glycam":
             arguments.extend(("--tleap-executable", config.tleap_executable))
             if config.parmed_python:
@@ -1069,6 +1121,17 @@ class CelluloseForgeMCP:
             "warnings": _warnings(stderr, self.redactor),
             "artifacts": sorted(set(artifacts.values())),
         }
+        from cellulose_forge.limitations import limitation_codes  # noqa: PLC0415
+
+        # Codes only: the agent can expand them with list_capabilities limits=true.
+        limits = limitation_codes(
+            force_field=str(request.get("force_field", "none")),
+            polymer=summary["polymer"],
+            shape=summary["shape"],
+            engines=summary["engines"],
+        )
+        if limits:
+            summary["limits"] = limits
         if detail == "full":
             report_name = find_report(output)
             summary.update(
@@ -1087,9 +1150,53 @@ class CelluloseForgeMCP:
 
     # -- list_capabilities --------------------------------------------------
 
+    def _limitations(self, filters: Mapping[str, Any]) -> ToolResponse:
+        """Declared limits: the general ones, or those specific to a filter."""
+        from cellulose_forge.limitations import LIMITATIONS, limitations_for  # noqa: PLC0415
+
+        force_field = filters.get("force_field")
+        polymer = filters.get("polymer")
+        shape = filters.get("shape")
+        engine = filters.get("engine")
+        if force_field is None and polymer is None and shape is None and engine is None:
+            limits = tuple(
+                limit for limit in LIMITATIONS if limit.general and limit.applies(audience="mcp")
+            )
+            hint = "add polymer, force_field, shape or engine for specific limits"
+        else:
+            limits = tuple(
+                limit
+                for limit in limitations_for(
+                    force_field=force_field,
+                    polymer=polymer,
+                    shape=shape,
+                    engine=engine,
+                    audience="mcp",
+                )
+                if limit.force_fields or limit.polymers or limit.shapes or limit.engines
+                if shape is not None or not limit.shapes
+                if force_field is not None or not limit.force_fields
+                if polymer is not None or force_field is not None or not limit.polymers
+                if engine is not None or not limit.engines
+            )
+            hint = "general limits: call limits=true without a filter"
+        structured = {
+            "status": "ok",
+            "limits": [{"code": limit.code, "summary": limit.summary} for limit in limits],
+            "hint": hint,
+        }
+        return ToolResponse(structured, f"ok: {len(limits)} limitation(s)")
+
     def list_capabilities(self, arguments: dict[str, Any]) -> ToolResponse:
+        """Return matching capability rows, or declared limits with ``limits=true``."""
+        if arguments.get("limits", False):
+            return self._limitations(arguments)
+        return self._capability_rows(arguments)
+
+    def _capability_rows(self, arguments: dict[str, Any]) -> ToolResponse:
         """Return only the capability rows that match the filters."""
         from cellulose_forge import cli  # noqa: PLC0415 - avoid import cost at server start
+        from cellulose_forge.limitations import POLARIZABLE_SCOPES  # noqa: PLC0415
         from cellulose_forge.polymer_profiles import (  # noqa: PLC0415
             _ENGINE_ORDER,
             _SHAPE_ORDER,
@@ -1129,6 +1236,10 @@ class CelluloseForgeMCP:
                     continue
                 shapes = [shape for shape in _SHAPE_ORDER if shape in capability.shapes]
                 engines = [engine for engine in _ENGINE_ORDER if engine in capability.engines]
+                polarizable_scope = POLARIZABLE_SCOPES.get(force_field)
+                if polarizable_scope is not None:
+                    shapes = [shape for shape in shapes if shape in polarizable_scope.shapes]
+                    engines = [engine for engine in engines if engine in polarizable_scope.engines]
                 if "shape" in filters and filters["shape"] not in shapes:
                     continue
                 if "engine" in filters and filters["engine"] not in engines:
@@ -1139,6 +1250,8 @@ class CelluloseForgeMCP:
                     "shapes": shapes,
                     "engines": engines,
                 }
+                if polarizable_scope is not None:
+                    row["chain_boundaries"] = sorted(polarizable_scope.chain_boundaries)
                 periodic_only = [
                     shape
                     for shape in shapes

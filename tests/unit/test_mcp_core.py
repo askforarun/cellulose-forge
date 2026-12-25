@@ -28,7 +28,7 @@ from cellulose_forge.mcp_server.core import (
 from cellulose_forge.mcp_server.server import config_from_arguments, tool_definitions
 from cellulose_forge.polymer_profiles import POLYMER_PROFILES
 
-# The workspace lock belongs to the [mcp] extra (and the dev extra).
+# The workspace lock is part of the standard installation.
 FileLock = pytest.importorskip("filelock").FileLock
 
 FIXTURES = Path(__file__).parents[1] / "data" / "mcp"
@@ -202,6 +202,53 @@ def test_every_advertised_capability_is_accepted_by_the_build_schema(tmp_path: P
     for row in rows:
         assert set(row["engines"]) <= set(schemas.ENGINES)
         assert set(row["shapes"]) <= set(schemas.SHAPES)
+
+
+def test_limitations_are_served_within_the_capability_budget(tmp_path: Path) -> None:
+    runner = FakeRunner()
+    server = _server(tmp_path, runner)
+    general = server.call("list_capabilities", {"limits": True})
+    codes = {entry["code"] for entry in general.structured["limits"]}
+    assert {"polymer_only", "accuracy_not_validated", "launch_configuration"} <= codes
+    assert "drude_scope" not in codes
+    _within(general, "list_capabilities")
+
+    for polymer, profile in POLYMER_PROFILES.items():
+        for force_field in profile.force_fields:
+            if force_field not in schemas.FORCE_FIELDS:
+                continue
+            response = server.call(
+                "list_capabilities",
+                {"limits": True, "polymer": polymer, "force_field": force_field},
+            )
+            assert response.structured["status"] == "ok"
+            assert "rows" not in response.structured
+            _within(response, "list_capabilities")
+    drude = server.call("list_capabilities", {"limits": True, "force_field": "charmm-drude"})
+    assert [entry["code"] for entry in drude.structured["limits"]] == [
+        "stability_untested",
+        "drude_scope",
+    ]
+    assert "finite" in drude.structured["limits"][-1]["summary"]
+    namd = server.call("list_capabilities", {"limits": True, "engine": "namd"})
+    assert [entry["code"] for entry in namd.structured["limits"]] == ["namd_charmm_only"]
+    amber = server.call("list_capabilities", {"limits": True, "engine": "amber"})
+    assert [entry["code"] for entry in amber.structured["limits"]] == ["amber_finite_glycam_only"]
+    assert runner.calls == []
+
+
+def test_build_summary_carries_the_limit_codes_of_its_force_field(tmp_path: Path) -> None:
+    server = _server(tmp_path, FakeRunner("opls_gromacs"))
+    response = server.call(
+        "build",
+        {"allomorph": "I-beta", "shape": "bulk", "cells": [3, 3, 3], "force_field": "opls-aa"},
+    )
+    assert response.structured["status"] == "ok"
+    assert response.structured["limits"] == [
+        "lattice_benchmark_scope",
+        "benchmark_stability_scope",
+    ]
+    _within(response, "build")
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +460,84 @@ def test_namd_parameter_file_is_server_configuration(tmp_path: Path) -> None:
     assert str(parameters.parent) not in _serialized(response)
 
 
+@pytest.mark.parametrize(
+    ("force_field", "engine", "config_field", "flag", "fix"),
+    [
+        (
+            "charmm-drude",
+            "openmm",
+            "drude_toppar_directory",
+            "--drude-toppar-directory",
+            "restart the MCP server with --drude-toppar-directory",
+        ),
+        (
+            "amoeba",
+            "openmm",
+            "amoeba_source_directory",
+            "--amoeba-source-directory",
+            "restart the MCP server with --amoeba-source-directory",
+        ),
+    ],
+)
+def test_polarizable_parameters_are_server_configuration(  # noqa: PLR0913, PLR0917
+    tmp_path: Path,
+    force_field: str,
+    engine: str,
+    config_field: str,
+    flag: str,
+    fix: str,
+) -> None:
+    request = {
+        "polymer": "cellulose",
+        "allomorph": "I-beta",
+        "shape": "slab",
+        "face": [1, 1, 0],
+        "degree_polymerization": 4,
+        "chain_boundary": "finite",
+        "force_field": force_field,
+        "engines": [engine],
+    }
+    runner = FakeRunner()
+    refused = _server(tmp_path / "a", runner).call("build", request)
+    assert refused.structured["status"] == "refused"
+    assert refused.structured["fix"] == fix
+    assert not runner.calls
+
+    source = tmp_path / "external" / force_field
+    configured = _server(tmp_path / "b", runner, **{config_field: source})
+    configured.call("build", request)
+    assert flag in runner.calls[0]
+    assert str(source) in runner.calls[0]
+
+
+@pytest.mark.parametrize("force_field", ["charmm-drude", "amoeba"])
+def test_mcp_refuses_periodic_polarizable_chains_before_output(
+    tmp_path: Path, force_field: str
+) -> None:
+    runner = FakeRunner()
+    config_name = (
+        "drude_toppar_directory" if force_field == "charmm-drude" else "amoeba_source_directory"
+    )
+    server = _server(tmp_path, runner, **{config_name: tmp_path / "parameters"})
+
+    response = server.call(
+        "build",
+        {
+            "polymer": "cellulose",
+            "allomorph": "I-beta",
+            "shape": "slab",
+            "face": [1, 1, 0],
+            "chain_boundary": "periodic",
+            "force_field": force_field,
+            "engines": ["openmm"],
+        },
+    )
+
+    assert response.structured["status"] == "refused"
+    assert response.structured["fix"] == "use chain_boundary=finite"
+    assert not runner.calls
+
+
 # ---------------------------------------------------------------------------
 # Path safety and overwrite
 # ---------------------------------------------------------------------------
@@ -599,6 +724,7 @@ def test_capabilities_are_filtered_and_derived_from_profiles(tmp_path: Path) -> 
 
     assert [(row["polymer"], row["force_field"]) for row in namd.structured["rows"]] == [
         ("cellulose", "charmm36"),
+        ("cellulose", "charmm-drude"),
         ("chitin", "charmm36"),
     ]
     assert namd.structured["allomorphs"] == {
@@ -622,7 +748,11 @@ def test_capabilities_are_filtered_and_derived_from_profiles(tmp_path: Path) -> 
         _within(response, "list_capabilities")
     for row in everything.structured["rows"]:
         capability = POLYMER_PROFILES[row["polymer"]].force_fields[row["force_field"]]
-        assert set(row["shapes"]) == capability.shapes
+        expected_shapes = capability.shapes
+        if row["force_field"] in {"charmm-drude", "amoeba"}:
+            expected_shapes = frozenset({"slab", "fibril"})
+            assert row["chain_boundaries"] == ["finite"]
+        assert set(row["shapes"]) == expected_shapes
         assert set(row["engines"]) == capability.engines
 
 

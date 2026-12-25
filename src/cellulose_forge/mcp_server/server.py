@@ -1,6 +1,6 @@
 """MCP SDK glue and the ``cellulose-forge-mcp`` stdio entry point.
 
-Install with ``pip install "cellulose-forge[mcp]"``. The server uses the SDK's
+The MCP dependencies install with CelluloseForge. The server uses the SDK's
 low-level ``Server`` with hand-written compact schemas so the tool list stays
 small; all behaviour lives in :mod:`cellulose_forge.mcp_server.core`.
 """
@@ -15,20 +15,21 @@ from pathlib import Path
 from typing import Any
 
 from cellulose_forge import __version__
+from cellulose_forge.limitations import agent_instructions
 from cellulose_forge.mcp_server import schemas
 from cellulose_forge.mcp_server.core import CelluloseForgeMCP, ServerConfig, ToolResponse
 
 WORKSPACE_ENVIRONMENT_VARIABLE = "CELLULOSE_FORGE_MCP_WORKSPACE"
-_INSTALL_HINT = 'the MCP server needs the optional extra: pip install "cellulose-forge[mcp]"'
+_INSTALL_HINT = "the MCP server dependencies are missing; reinstall cellulose-forge"
 
 
 def _require_sdk() -> tuple[Any, Any, Any]:
     try:
         import anyio  # noqa: PLC0415
-        import filelock  # noqa: F401, PLC0415 - the workspace lock, also in the [mcp] extra
+        import filelock  # noqa: F401, PLC0415 - workspace lock
         import mcp_types  # noqa: PLC0415
         from mcp.server.lowlevel import Server  # noqa: PLC0415
-    except ImportError as error:  # pragma: no cover - exercised without the extra
+    except ImportError as error:  # pragma: no cover - damaged or incomplete installation
         raise SystemExit(_INSTALL_HINT) from error
     return anyio, mcp_types, Server
 
@@ -77,6 +78,7 @@ def create_server(core: CelluloseForgeMCP) -> Any:
     return server_class(
         "cellulose-forge",
         version=__version__,
+        instructions=agent_instructions(),
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )
@@ -102,6 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--charmm-parameter-file", type=Path, help="par_all36_carb.prm for NAMD")
     parser.add_argument("--charmm-force-field-directory", type=Path)
+    parser.add_argument("--drude-toppar-directory", type=Path)
+    parser.add_argument("--amoeba-source-directory", type=Path)
     parser.add_argument("--tleap-executable", default="tleap")
     parser.add_argument("--parmed-python")
     parser.add_argument("--openmm-python")
@@ -132,6 +136,8 @@ def config_from_arguments(argv: Sequence[str] | None = None) -> ServerConfig:
         workspace=Path(args.workspace),
         charmm_parameter_file=args.charmm_parameter_file,
         charmm_force_field_directory=args.charmm_force_field_directory,
+        drude_toppar_directory=args.drude_toppar_directory,
+        amoeba_source_directory=args.amoeba_source_directory,
         tleap_executable=args.tleap_executable,
         parmed_python=args.parmed_python,
         openmm_python=args.openmm_python,

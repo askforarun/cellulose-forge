@@ -1,6 +1,6 @@
 # MCP server for AI agents
 
-CelluloseForge ships an optional [Model Context Protocol](https://modelcontextprotocol.io)
+CelluloseForge ships a [Model Context Protocol](https://modelcontextprotocol.io)
 server so that any MCP client (Claude, Codex, Cursor, or a LangGraph agent
 through MCP adapters) can build systems through five typed tools.
 
@@ -14,16 +14,17 @@ The design record is [decision 0005](decisions/0005-mcp-server.md).
 
 ## Install
 
-The MCP SDK is an optional extra; ordinary CLI and Python users do not need it.
+The MCP SDK and `cellulose-forge-mcp` command are installed automatically with
+CelluloseForge.
 
 ```bash
-pip install "cellulose-forge[mcp]"
+pip install cellulose-forge
 ```
 
 or run it without installing anything permanently:
 
 ```bash
-uvx --from "cellulose-forge[mcp]" cellulose-forge-mcp --workspace ~/cf-builds
+uvx --from cellulose-forge cellulose-forge-mcp --workspace ~/cf-builds
 ```
 
 The server needs Python 3.11–3.13 and `mcp>=2.3,<3`. Engines (GROMACS, NAMD,
@@ -47,11 +48,18 @@ executables are launch options, never tool parameters:
 | `--workspace` | root for all outputs (required) |
 | `--charmm-parameter-file` | canonical `par_all36_carb.prm`, required for NAMD output |
 | `--charmm-force-field-directory` | CHARMM36 GROMACS port, if not installed with `cellulose-forge forcefield install` |
+| `--drude-toppar-directory` | user-supplied, pinned CHARMM Drude 2023 toppar stream directory |
+| `--amoeba-source-directory` | audited AMOEBA parameter/topology source directory |
 | `--tleap-executable`, `--parmed-python` | GLYCAM tooling |
 | `--openmm-python` | interpreter with OpenMM, if not the server's own |
 | `--lammps-executable`, `--namd-executable` | engine checks in `doctor` |
 | `--build-timeout` | seconds per build (default 3600) |
 | `--lock-timeout` | seconds to wait for the shared workspace lock before refusing (default 30) |
+
+Drude and AMOEBA paths are server launch configuration, never model-controlled
+tool arguments. The MCP schema exposes runnable finite cellulose builds only;
+the CLI remains the authority and refuses periodic-chain or engine combinations
+that are not scientifically supported.
 
 ### Client configuration
 
@@ -59,7 +67,7 @@ Claude Code:
 
 ```bash
 claude mcp add cellulose-forge -- \
-  uvx --from "cellulose-forge[mcp]" cellulose-forge-mcp --workspace ~/cf-builds
+  uvx --from cellulose-forge cellulose-forge-mcp --workspace ~/cf-builds
 ```
 
 Claude Desktop, Cursor and other clients that use an `mcpServers` file:
@@ -69,7 +77,7 @@ Claude Desktop, Cursor and other clients that use an `mcpServers` file:
   "mcpServers": {
     "cellulose-forge": {
       "command": "uvx",
-      "args": ["--from", "cellulose-forge[mcp]", "cellulose-forge-mcp",
+      "args": ["--from", "cellulose-forge", "cellulose-forge-mcp",
                "--workspace", "/path/to/cf-builds"]
     }
   }
@@ -89,6 +97,13 @@ Claude Desktop, Cursor and other clients that use an `mcpServers` file:
 `build` option names are the CLI flags in snake case (`--chains-per-layer`
 becomes `chains_per_layer`); `engines` replaces repeated `--md-engine`. The
 CLI validates every combination and its refusals are returned unchanged.
+Agents learn the limits of CelluloseForge without trial and error: the server
+sends its general limitations as MCP server instructions, `list_capabilities`
+with `limits=true` (optionally with `polymer`, `force_field`, `shape` or
+`engine`) returns the
+limits of a specific choice, and every successful `build` carries the `limits`
+codes that apply to it. The full list is in [limitations.md](limitations.md).
+
 `restrain_atom_names` accepts canonical real-heavy-atom names such as
 `["C1", "C2", "C3", "C4", "C5", "O5"]`; the selected names are intersected
 with `restrain_chains` or `restrain_layers`, translated for the chosen backend
@@ -209,9 +224,11 @@ CHARMM36/GROMACS+OpenMM, CHARMM36/NAMD with restraints, OpenFF and OPLS-AA.
 
 | Item | Budget | Measured |
 |---|---|---|
-| tool list, as received by a client | 1,500 | 955 |
+| tool list, as received by a client | 1,500 | 967 |
+| server limitation instructions | 300 | 234 |
 | `build` summary | 350 | 91–182 |
 | `list_capabilities` (filtered) | 400 | 65–165 |
+| `list_capabilities` (`limits=true`) | 400 | 27–259 |
 | `list_capabilities` (`all=true`, explicit full table) | not budgeted | 449 |
 | `check_build` summary | 250 | 14 |
 | `doctor` summary | 250 | 11 |

@@ -11,7 +11,16 @@ from typing import Any
 POLYMERS = ("cellulose", "chitin", "mannan")
 ALLOMORPHS = ("I-alpha", "I-beta", "II", "III-I", "alpha", "beta", "I")
 SHAPES = ("unit-cell", "bulk", "crystal", "slab", "fibril")
-FORCE_FIELDS = ("none", "glycam", "charmm36", "openff", "opls-aa", "opls-aa-sei")
+FORCE_FIELDS = (
+    "none",
+    "glycam",
+    "charmm36",
+    "openff",
+    "opls-aa",
+    "opls-aa-sei",
+    "charmm-drude",
+    "amoeba",
+)
 ENGINES = ("gromacs", "openmm", "lammps", "namd", "amber")
 PROVENANCE_TOPICS = ("crystal_source", "force_field", "engine", "restraints", "software")
 DETAIL = {"enum": ["summary", "full"]}
@@ -78,6 +87,7 @@ LIST_CAPABILITIES_SCHEMA: dict[str, Any] = {
         "force_field": {"enum": list(FORCE_FIELDS)},
         "engine": {"enum": list(ENGINES)},
         "all": {"type": "boolean"},
+        "limits": {"type": "boolean", "description": "list limitations instead of rows"},
     },
     "additionalProperties": False,
 }
@@ -119,7 +129,8 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ),
     (
         "list_capabilities",
-        "Supported polymer/force-field/shape/engine rows. Filter, or all=true.",
+        "Supported polymer/force-field/shape/engine rows. Filter, or all=true. "
+        "limits=true lists what is not supported or validated.",
         LIST_CAPABILITIES_SCHEMA,
     ),
     (

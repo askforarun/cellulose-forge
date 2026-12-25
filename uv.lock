@@ -109,6 +109,8 @@ name = "cellulose-forge"
 version = "1.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "filelock" },
+    { name = "mcp" },
     { name = "numpy" },
 ]
 
@@ -121,7 +123,6 @@ amber = [
     { name = "parmed" },
 ]
 dev = [
-    { name = "filelock" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -134,19 +135,14 @@ docs = [
 lammps-converter = [
     { name = "openmm" },
 ]
-mcp = [
-    { name = "filelock" },
-    { name = "mcp" },
-]
 openmm = [
     { name = "openmm" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "filelock", marker = "extra == 'dev'", specifier = ">=4.2,<5" },
-    { name = "filelock", marker = "extra == 'mcp'", specifier = ">=4.2,<5" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
+    { name = "filelock", specifier = ">=4.2,<5" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
@@ -160,7 +156,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7" },
 ]
-provides-extras = ["dev", "docs", "openmm", "amber", "lammps-converter", "all-python-engines", "mcp"]
+provides-extras = ["dev", "docs", "openmm", "amber", "lammps-converter", "all-python-engines"]
 
 [[package]]
 name = "certifi"
@@ -1434,8 +1430,8 @@ name = "uvicorn"
 version = "0.58.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click" },
-    { name = "h11" },
+    { name = "click", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "h11", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
 wheels = [

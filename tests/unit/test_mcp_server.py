@@ -1,4 +1,4 @@
-"""Protocol-level tests for the CelluloseForge MCP server (needs the [mcp] extra)."""
+"""Protocol-level tests for the standard CelluloseForge MCP server."""
 
 from __future__ import annotations
 
@@ -110,3 +110,22 @@ def test_stdio_entry_point_serves_tools(tmp_path: Path) -> None:
 
     assert names == ["build", "list_capabilities", "check_build", "doctor", "explain_provenance"]
     assert doctor.structured_content == {"status": "ok", "checked": 3}
+
+
+def test_server_instructions_state_the_general_limitations(tmp_path: Path) -> None:
+    server = create_server(CelluloseForgeMCP(ServerConfig(workspace=tmp_path)))
+
+    async def scenario() -> Any:
+        async with Client(server) as client:
+            limits = await client.call_tool("list_capabilities", {"limits": True})
+            return client.server_info, client.instructions, limits
+
+    _info, instructions, limits = anyio.run(scenario)
+
+    assert instructions is not None
+    assert "no option to add water" in instructions
+    assert "limits=true" in instructions
+    assert "tell the user which limits apply" in instructions
+    assert _received_tokens(instructions) <= 300
+    assert limits.is_error is False
+    assert limits.structured_content["limits"][0]["code"] == "polymer_only"

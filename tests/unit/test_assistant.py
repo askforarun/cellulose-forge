@@ -34,7 +34,7 @@ def test_ollama_returns_validated_proposal(monkeypatch: pytest.MonkeyPatch) -> N
     result = assistant.propose_with_ollama("Build an I-beta slab with DP 12")
 
     assert result.request["degree_polymerization"] == 12
-    assert result.assumptions == ("finite chains",)
+    assert result.assumptions == ()
     assert result.model == "qwen3:8b"
 
 
@@ -71,6 +71,57 @@ def test_proposal_does_not_execute_build(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(assistant.AssistantError):
         assistant.propose_with_ollama("")
     assert called is False
+
+
+def test_chat_collects_answers_until_a_proposal_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def propose(prompt: str, **kwargs: object) -> assistant.AssistantProposal:
+        calls.append(prompt)
+        if len(calls) == 1:
+            return assistant.AssistantProposal(
+                request={"polymer": "cellulose", "shape": "slab"},
+                assumptions=(),
+                questions=("Which allomorph should be built?",),
+                model="test",
+            )
+        return assistant.AssistantProposal(
+            request={"polymer": "cellulose", "shape": "slab", "allomorph": "I-beta"},
+            assumptions=(),
+            questions=(),
+            model="test",
+        )
+
+    monkeypatch.setattr(assistant, "propose_with_ollama", propose)
+    source = io.StringIO("Build a cellulose slab\nUse I-beta\n/quit\n")
+    sink = io.StringIO()
+
+    assert assistant.run_chat(input_stream=source, output_stream=sink) == 0
+    assert calls == ["Build a cellulose slab", "Build a cellulose slab\nUse I-beta"]
+    assert "Which allomorph should be built?" in sink.getvalue()
+    assert '"allomorph": "I-beta"' in sink.getvalue()
+    assert "proposal_only_not_executed" in sink.getvalue()
+
+
+def test_chat_reset_forgets_previous_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def propose(prompt: str, **kwargs: object) -> assistant.AssistantProposal:
+        calls.append(prompt)
+        return assistant.AssistantProposal(
+            request={}, assumptions=(), questions=("More information?",), model="test"
+        )
+
+    monkeypatch.setattr(assistant, "propose_with_ollama", propose)
+    source = io.StringIO("first request\n/reset\nsecond request\n/quit\n")
+    sink = io.StringIO()
+
+    assistant.run_chat(input_stream=source, output_stream=sink)
+
+    assert calls == ["first request", "second request"]
+    assert "Request cleared" in sink.getvalue()
 
 
 def test_ollama_refuses_semantically_misaligned_proposal(
@@ -446,6 +497,31 @@ def test_infinite_slab_does_not_mean_periodic_chains() -> None:
     assert "chain_boundary" not in fields
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Build an I-beta slab DP 100",
+        "Build an I-beta slab with restraint force 100",
+        "Build an I-beta slab with 100 layers",
+        "Build an I-beta slab with 100 cells",
+    ],
+)
+def test_consumed_three_digit_numbers_are_not_miller_faces(prompt: str) -> None:
+    assert "face" not in assistant._explicit_prompt_fields(prompt)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "I-beta slab, 100 residues per chain",
+        "I-beta slab DP 12, slab length 100",
+        "I-beta slab DP 12 with 200 chains",
+    ],
+)
+def test_bare_first_turn_numbers_are_never_miller_faces(prompt: str) -> None:
+    assert "face" not in assistant._explicit_prompt_fields(prompt)
+
+
 def test_restraint_force_requires_context() -> None:
     assert "restraint_force" not in assistant._explicit_prompt_fields(
         "I-beta slab with force 500 but no restraints"
@@ -454,3 +530,295 @@ def test_restraint_force_requires_context() -> None:
         "I-beta slab, restrain layer 1 with force 500 kJ/mol/nm2"
     )
     assert fields["restraint_force"] == [500.0, 500.0, 500.0]
+
+
+def test_chat_session_latest_turn_wins_and_engine_removal_is_explicit() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12 with CHARMM36 for GROMACS and LAMMPS")
+    notices = session.add("Actually make it DP 20 and drop LAMMPS")
+
+    assert session.fields["degree_polymerization"] == 20
+    assert session.fields["engines"] == ["gromacs"]
+    assert any("degree_polymerization changed" in notice for notice in notices)
+
+
+def test_chat_session_later_face_and_allomorph_corrections_win() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12")
+    session.add("Use the 100 face")
+    session.add("Sorry, I-alpha")
+
+    assert session.fields["face"] == [1, 0, 0]
+    assert session.fields["allomorph"] == "I-alpha"
+
+
+@pytest.mark.parametrize(
+    ("initial", "follow_up", "expected_field", "expected_value"),
+    [
+        ("I-beta 110 slab DP 12", "actually make it DP 100", "degree_polymerization", 100),
+        (
+            "I-beta 110 slab, restrain layers 1 and 2",
+            "restraint force 100",
+            "restraint_force",
+            [100.0, 100.0, 100.0],
+        ),
+        ("I-beta 36-chain fibril DP 12", "make it DP 200", "degree_polymerization", 200),
+    ],
+)
+def test_chat_follow_up_numbers_do_not_become_faces(
+    initial: str, follow_up: str, expected_field: str, expected_value: object
+) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add(initial)
+    session.add(follow_up)
+
+    assert session.fields[expected_field] == expected_value
+    if session.fields["shape"] == "slab":
+        assert session.fields["face"] == [1, 1, 0]
+    else:
+        assert "face" not in session.fields
+
+
+def test_no_restraints_in_engine_does_not_remove_engine() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12 with CHARMM36 for GROMACS")
+    notices = session.add("no restraints in GROMACS")
+
+    assert session.fields["engines"] == ["gromacs"]
+    assert not any("engines changed" in notice for notice in notices)
+
+
+def test_explicit_engine_removal_reports_notice() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12 with CHARMM36 for GROMACS and LAMMPS")
+    notices = session.add("drop LAMMPS")
+
+    assert session.fields["engines"] == ["gromacs"]
+    assert any("engines changed" in notice for notice in notices)
+
+
+@pytest.mark.parametrize(
+    "follow_up",
+    ["don't generate LAMMPS input", "not for NAMD but for OpenMM"],
+)
+def test_ambiguous_engine_negation_requires_clarification_without_mutation(
+    follow_up: str,
+) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12 with CHARMM36 for GROMACS and LAMMPS")
+    previous = dict(session.fields)
+
+    with pytest.raises(assistant.AssistantClarificationError, match="Should output be written"):
+        session.add(follow_up)
+
+    assert session.fields == previous
+
+
+def test_positive_engine_follow_up_adds_unless_only_is_stated() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12 with CHARMM36 for GROMACS")
+    session.add("also use OpenMM")
+    assert session.fields["engines"] == ["gromacs", "openmm"]
+
+    notices = session.add("only NAMD")
+    assert session.fields["engines"] == ["namd"]
+    assert any("engines changed" in notice for notice in notices)
+
+
+def test_single_turn_ambiguous_engine_negation_asks_without_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama(
+        "I-beta 110 slab DP 12 with CHARMM36; don't generate LAMMPS input"
+    )
+
+    assert "engines" not in result.request
+    assert any("LAMMPS" in question for question in result.questions)
+
+
+def test_chat_session_shape_correction_drops_incompatible_face() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("I-beta 110 slab DP 12")
+    session.add("Actually I want a 36-chain fibril")
+
+    assert session.fields["shape"] == "fibril"
+    assert session.fields["fibril_model"] == "36-chain"
+    assert "face" not in session.fields
+
+
+def test_chat_session_refused_force_field_turn_does_not_poison_later_answer() -> None:
+    session = assistant.ChatSession(turns=[])
+    with pytest.raises(assistant.AssistantError, match="one force field"):
+        session.add("Use Drude and CHARMM36")
+    session.add("Use CHARMM36")
+
+    assert session.fields["force_field"] == "charmm36"
+    assert session.turns == ["Use CHARMM36"]
+
+
+def test_hydration_question_can_be_answered_dry_only() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("hydrated cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS")
+    first = assistant._preflight_questions(
+        session.prompt,
+        explicit_fields=session.fields,
+        dry_only_confirmed=session.dry_only_confirmed,
+    )
+    assert any("Hydration" in question for question in first)
+
+    session.awaiting_dry_confirmation = True
+    session.add("yes, dry only")
+    second = assistant._preflight_questions(
+        session.prompt,
+        explicit_fields=session.fields,
+        dry_only_confirmed=session.dry_only_confirmed,
+    )
+    assert not any("Hydration" in question for question in second)
+
+
+def test_model_questions_and_assumptions_cannot_hide_complete_pinned_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = _proposal(
+        polymer="cellulose",
+        face=[1, 1, 0],
+        degree_polymerization=12,
+        force_field="charmm36",
+        engines=["gromacs"],
+    )
+    recorded["questions"] = ["Should layers 2 and 3 be restrained?"]
+    recorded["assumptions"] = ["Invented restraint settings"]
+    outer = {"message": {"content": json.dumps(recorded)}}
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _Response(json.dumps(outer).encode()),
+    )
+
+    result = assistant.propose_with_ollama(
+        "cellulose I-beta 110 slab DP 12 with CHARMM36 for GROMACS"
+    )
+
+    assert result.questions == ()
+    assert result.assumptions == ()
+
+
+@pytest.mark.parametrize(
+    ("prompt", "force_field", "question_text"),
+    [
+        ("finite cellulose I-beta 110 slab DP 12 with Drude", "charmm-drude", "NAMD"),
+        ("finite cellulose I-beta 110 slab DP 12 with AMOEBA", "amoeba", "OpenMM"),
+    ],
+)
+def test_polarizable_force_fields_request_an_engine_before_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+    prompt: str,
+    force_field: str,
+    question_text: str,
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama(prompt)
+
+    assert result.request["force_field"] == force_field
+    assert any(question_text in question for question in result.questions)
+
+
+@pytest.mark.parametrize("force_field", ["Drude", "AMOEBA"])
+def test_polarizable_force_fields_request_finite_boundary_before_model_call(
+    monkeypatch: pytest.MonkeyPatch, force_field: str
+) -> None:
+    monkeypatch.setattr(
+        assistant.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("Ollama must not be called"),
+    )
+
+    result = assistant.propose_with_ollama(
+        f"cellulose I-beta 110 slab DP 12 with {force_field} for OpenMM"
+    )
+
+    assert "chain_boundary" not in result.request
+    assert any("finite chains" in question for question in result.questions)
+
+
+def test_every_proposal_states_its_limitations_deterministically(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def propose(prompt: str, **kwargs: object) -> assistant.AssistantProposal:
+        return assistant.AssistantProposal(
+            request={
+                "allomorph": "I-beta",
+                "shape": "slab",
+                "chain_boundary": "finite",
+                "force_field": "amoeba",
+                "engines": ["openmm"],
+            },
+            assumptions=(),
+            questions=(),
+            model="test",
+        )
+
+    monkeypatch.setattr(assistant, "propose_with_ollama", propose)
+    sink = io.StringIO()
+    source = io.StringIO("finite I-beta 110 slab with AMOEBA for OpenMM\n/limits\n/quit\n")
+
+    assistant.run_chat(input_stream=source, output_stream=sink)
+
+    shown = sink.getvalue()
+    payload = json.loads(shown[shown.index("{") : shown.rindex("}") + 1])
+    assert "no option to add water" in shown
+    assert not any("no option to add water" in text for text in payload["limitations"])
+    assert any("no independent Tinker energy comparison" in text for text in payload["limitations"])
+    assert not any("single unit cell" in text for text in payload["limitations"])
+    assert not any("CHARMM Drude:" in text for text in payload["limitations"])
+    assert "/limits" in shown
+    assert shown.count("no independent Tinker energy comparison") == 2
+
+
+def test_proposal_limitations_follow_the_selected_engine() -> None:
+    gromacs = assistant.AssistantProposal(
+        request={
+            "allomorph": "I-beta",
+            "shape": "slab",
+            "force_field": "charmm36",
+            "engines": ["gromacs"],
+        },
+        assumptions=(),
+        questions=(),
+        model="test",
+    )
+    namd = assistant.AssistantProposal(
+        request={**gromacs.request, "engines": ["namd"]},
+        assumptions=(),
+        questions=(),
+        model="test",
+    )
+
+    assert not any(
+        "NAMD output" in text for text in assistant._proposal_payload(gromacs)["limitations"]
+    )
+    assert any("NAMD output" in text for text in assistant._proposal_payload(namd)["limitations"])
+
+
+def test_limits_before_a_request_show_only_general_and_assistant_limits() -> None:
+    sink = io.StringIO()
+
+    assistant.run_chat(input_stream=io.StringIO("/limits\n/quit\n"), output_stream=sink)
+
+    shown = sink.getvalue()
+    assert "no option to add water" in shown
+    assert "proposal must be reviewed" in shown
+    assert "CHARMM Drude:" not in shown
+    assert "AMOEBA:" not in shown
+    assert "NAMD output" not in shown

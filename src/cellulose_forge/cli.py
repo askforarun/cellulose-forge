@@ -17,6 +17,7 @@ from cellulose_forge.amoeba import (
     validate_amoeba_source_directory,
     write_amoeba_system,
 )
+from cellulose_forge.assistant import run_chat
 from cellulose_forge.charmm36 import (
     FiniteCharmm36Topology,
     PeriodicCharmm36Topology,
@@ -68,6 +69,9 @@ from cellulose_forge.glycam_mapping import (
 )
 from cellulose_forge.gromacs import write_glycam_gromacs_system
 from cellulose_forge.lammps import LammpsSystemFiles, write_lammps_system
+from cellulose_forge.limitations import limitations_for
+from cellulose_forge.limitations import render_markdown as render_limitations_markdown
+from cellulose_forge.limitations import render_text as render_limitations_text
 from cellulose_forge.namd import (
     NamdSystemFiles,
     validate_charmm_parameter_file,
@@ -96,7 +100,11 @@ from cellulose_forge.opls import (
 )
 from cellulose_forge.opls_engines import write_opls_lammps, write_opls_openmm
 from cellulose_forge.polymer_mapping import map_chemically_complete_structure
-from cellulose_forge.polymer_profiles import capability_error, engine_capability_error
+from cellulose_forge.polymer_profiles import (
+    POLYMER_PROFILES,
+    capability_error,
+    engine_capability_error,
+)
 from cellulose_forge.restraints import (
     ChainRestraints,
     group_mapped_chains,
@@ -398,6 +406,25 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     doctor.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
+    limitations = subparsers.add_parser(
+        "limitations",
+        help="list what CelluloseForge does not do, has not validated, or needs from you",
+    )
+    limitations.add_argument("--polymer", choices=sorted(POLYMER_PROFILES))
+    limitations.add_argument(
+        "--force-field",
+        choices=sorted(
+            {name for profile in POLYMER_PROFILES.values() for name in profile.force_fields}
+        ),
+    )
+    limitations_format = limitations.add_mutually_exclusive_group()
+    limitations_format.add_argument(
+        "--json", action="store_true", help="emit machine-readable JSON"
+    )
+    limitations_format.add_argument(
+        "--markdown", action="store_true", help="emit the full docs/limitations.md page"
+    )
+
     forcefield = subparsers.add_parser(
         "forcefield", help="install or locate supported force-field data"
     )
@@ -415,12 +442,42 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "path", help="print the installed path of a supported force field"
     )
     forcefield_path.add_argument("name", choices=["charmm36"])
+    chat = subparsers.add_parser(
+        "chat", help="start a guarded conversation with a local Ollama model"
+    )
+    chat.add_argument("--model", default="qwen3:8b", help="installed Ollama model name")
+    chat.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    chat.add_argument(
+        "--allow-remote-ollama",
+        action="store_true",
+        help="permit a non-local Ollama URL; conversation text then leaves this machine",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
     """Run the command-line interface."""
     args = build_parser().parse_args(argv)
+    if args.command == "chat":
+        return run_chat(
+            model=args.model,
+            base_url=args.ollama_url,
+            allow_remote=args.allow_remote_ollama,
+        )
+    if args.command == "limitations":
+        if args.markdown:
+            print(render_limitations_markdown(), end="")
+            return 0
+        limits = limitations_for(force_field=args.force_field, polymer=args.polymer, audience="cli")
+        if args.json:
+            print(
+                json.dumps(
+                    [{"code": limit.code, "summary": limit.summary} for limit in limits], indent=2
+                )
+            )
+        else:
+            print(render_limitations_text(limits))
+        return 0
     if args.command == "forcefield":
         if args.forcefield_command == "install":
             installed = install_charmm36(archive_path=args.archive)

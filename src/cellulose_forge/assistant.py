@@ -6,13 +6,22 @@ import argparse
 import copy
 import json
 import re
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from dataclasses import field as dataclass_field
+from typing import Any, TextIO
 
+from cellulose_forge.limitations import (
+    LIMITATIONS,
+    POLARIZABLE_SCOPES,
+    engine_display_name,
+    limitations_for,
+    polarizable_scope_text,
+)
 from cellulose_forge.mcp_server import schemas
 from cellulose_forge.mcp_server.core import ToolError, validate_arguments
 
@@ -21,7 +30,7 @@ DEFAULT_MODEL = "qwen3:8b"
 DEFAULT_TIMEOUT_SECONDS = 300.0
 SCHEMA_VERSION = "1"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-ASSISTANT_FORCE_FIELDS = ("none", "glycam", "charmm36", "openff", "opls-aa", "opls-aa-sei")
+ASSISTANT_FORCE_FIELDS = schemas.FORCE_FIELDS
 
 PROPOSAL_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -35,18 +44,24 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-SYSTEM_PROMPT = """You explain a deterministically extracted CelluloseForge request as JSON.
+_POLARIZABLE_PROMPT_SCOPE = "; ".join(
+    polarizable_scope_text(force_field) for force_field in POLARIZABLE_SCOPES
+)
+
+SYSTEM_PROMPT = f"""You explain a deterministically extracted CelluloseForge request as JSON.
 Return only the supplied schema. Never emit commands or paths. Every request value is already
 fixed by the schema; copy it exactly. Use questions only for unresolved choices and assumptions
 only for facts that are explicitly represented in request. The proposal is advisory and will be
 validated by CelluloseForge before execution.
-Initially supported force fields are: none, glycam, charmm36, openff, opls-aa, opls-aa-sei.
+Supported force fields are: none, glycam, charmm36, openff, opls-aa, opls-aa-sei,
+charmm-drude and amoeba. Polarizable runnable scope: {_POLARIZABLE_PROMPT_SCOPE}.
+Never weaken these restrictions.
 Preserve every explicitly stated setting in request. DP means degree_polymerization.
 Never add restraints unless the user explicitly requests restraints.
 Use either restrain_layers or restrain_chains, never both, and only the one the user named.
 Omit restraint_force unless the user states a force constant.
 A phrase such as "36-chain fibril" means fibril_model="36-chain".
-A Miller face such as (110), 110, or 1 1 0 means face=[1,1,0], never slab_length.
+A Miller face such as (110), "face 110", or "110 slab" means face=[1,1,0], never slab_length.
 "Ring atoms" means restrain_atom_names=["C1","C2","C3","C4","C5","O5"].
 Example: "finite I-beta 110 slab DP 12, layers 2 and 3, ring atoms" maps to
 shape="slab", allomorph="I-beta", face=[1,1,0], chain_boundary="finite",
@@ -68,6 +83,86 @@ class AssistantError(RuntimeError):
     """A safe, user-facing assistant failure."""
 
 
+class AssistantClarificationError(AssistantError):
+    """A turn whose meaning must be clarified before session state changes."""
+
+
+@dataclass
+class ChatSession:
+    """Explicit user statements accumulated during one local chat."""
+
+    turns: list[str]
+    fields: dict[str, Any] = dataclass_field(default_factory=dict)
+    hydration_requested: bool = False
+    dry_only_confirmed: bool = False
+    awaiting_dry_confirmation: bool = False
+
+    @property
+    def prompt(self) -> str:
+        """Return the complete request seen by the guarded proposal path."""
+        return "\n".join(self.turns)
+
+    def add(self, text: str) -> tuple[str, ...]:  # noqa: PLR0912
+        """Merge one turn field-by-field, with the latest explicit value winning."""
+        stripped = text.strip()
+        if not stripped:
+            return ()
+        lowered = stripped.lower()
+        named_force_fields = _named_force_fields(lowered)
+        if len(named_force_fields) > 1:
+            raise AssistantError("name only one force field per turn")
+        ambiguous_engines = _ambiguous_engines(lowered)
+        if ambiguous_engines:
+            names = ", ".join(sorted(engine.upper() for engine in ambiguous_engines))
+            raise AssistantClarificationError(f"Should output be written for {names}?")
+        updates = _explicit_prompt_fields(stripped)
+        notices: list[str] = []
+        if self.awaiting_dry_confirmation and re.fullmatch(
+            r"(?:yes(?:,?\s+dry only)?|dry(?:\s+only)?|yes please)", lowered
+        ):
+            self.dry_only_confirmed = True
+            self.awaiting_dry_confirmation = False
+        if re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
+            self.hydration_requested = True
+        if "engines" in updates and "engines" in self.fields and not _requests_only_engine(lowered):
+            updates["engines"] = list(dict.fromkeys([*self.fields["engines"], *updates["engines"]]))
+        removed_engines = _removed_engines(lowered)
+        if removed_engines:
+            updates.pop("engines", None)
+            if "engines" in self.fields:
+                previous_engines = list(self.fields["engines"])
+                remaining = [
+                    engine for engine in self.fields["engines"] if engine not in removed_engines
+                ]
+                if remaining:
+                    updates["engines"] = remaining
+                else:
+                    self.fields.pop("engines", None)
+                    notices.append(f"engines changed from {previous_engines!r} to []")
+        if "face" in updates and updates.get("shape", self.fields.get("shape")) != "slab":
+            updates.pop("face")
+        for name, value in updates.items():
+            previous = self.fields.get(name)
+            if previous is not None and previous != value:
+                notices.append(f"{name} changed from {previous!r} to {value!r}")
+            self.fields[name] = value
+        if "shape" in updates:
+            if updates["shape"] != "slab":
+                self.fields.pop("face", None)
+            if updates["shape"] != "fibril":
+                self.fields.pop("fibril_model", None)
+        self.turns.append(stripped)
+        return tuple(notices)
+
+    def reset(self) -> None:
+        """Forget the current request without ending the chat process."""
+        self.turns.clear()
+        self.fields.clear()
+        self.hydration_requested = False
+        self.dry_only_confirmed = False
+        self.awaiting_dry_confirmation = False
+
+
 _RING_ATOM_NAMES = ["C1", "C2", "C3", "C4", "C5", "O5"]
 _RESTRAINT_FIELDS = ("restrain_chains", "restrain_layers", "restrain_atom_names", "restraint_force")
 _NO_RESTRAINTS = re.compile(
@@ -78,14 +173,15 @@ _NO_RESTRAINTS = re.compile(
 _INDEX = r"(-?\s?[012])"
 _FACE_SEPARATED = rf"{_INDEX}[\s,]+{_INDEX}[\s,]+{_INDEX}"
 _FACE_PATTERNS = (
-    # Most explicit first: parenthesised, then adjacent to the word "face".
+    # Most explicit first: parenthesised, then adjacent to a geometry noun.
     rf"\(\s*{_FACE_SEPARATED}\s*\)",
     rf"\(\s*{_INDEX}{_INDEX}{_INDEX}\s*\)",
-    rf"\bface\s*(?:of|=|:)?\s*{_FACE_SEPARATED}(?![\d.])",
-    rf"\bface\s*(?:of|=|:)?\s*{_INDEX}{_INDEX}{_INDEX}(?![\d.])",
+    rf"\b(?:face|surface|plane|slab)\s*(?:of|=|:)?\s*{_FACE_SEPARATED}"
+    rf"(?![\d.]|\s+(?:chains?|residues?|units?|layers?|cells?)\b)",
+    rf"\b(?:face|surface|plane|slab)\s*(?:of|=|:)?\s*{_INDEX}{_INDEX}{_INDEX}"
+    rf"(?![\d.]|\s+(?:chains?|residues?|units?|layers?|cells?)\b)",
     rf"(?<![\d.-]){_INDEX}{_INDEX}{_INDEX}\s+(?:face|surface|plane|slab)\b",
 )
-_BARE_FACE = re.compile(r"(?<![\w.-])([012])([012])([012])(?![\w.])")
 _INTEGER_LIST = r"(\d+(?:\s*(?:,\s*and|,|and|&|-|to|through)\s*\d+)*)"
 _MISMATCH_MESSAGES = {
     "polymer": "assistant did not preserve the requested polymer",
@@ -118,9 +214,74 @@ def _is_negated(text: str, start: int) -> bool:
     )
 
 
+def _requests_only_engine(lowered: str) -> bool:
+    """Whether the turn explicitly replaces the engine set with one engine."""
+    return (
+        re.search(rf"\bonly\s+({'|'.join(map(re.escape, schemas.ENGINES))})\b", lowered) is not None
+    )
+
+
+def _engine_mention_classes(lowered: str) -> tuple[set[str], set[str], set[str]]:
+    """Classify engine mentions as positive, negative, or ambiguous."""
+    positive: set[str] = set()
+    negative: set[str] = set()
+    ambiguous: set[str] = set()
+    filler = frozenset(
+        {
+            "use",
+            "using",
+            "write",
+            "writing",
+            "the",
+            "a",
+            "an",
+            "any",
+            "only",
+            "file",
+            "files",
+            "output",
+            "engine",
+        }
+    )
+    directives = re.compile(r"\b(?:don't|dont|do not|not|no|without|drop|remove|exclude)\b")
+    for engine in schemas.ENGINES:
+        for match in re.finditer(rf"\b{re.escape(engine)}\b", lowered):
+            if engine == "amber" and re.match(r"\s+force field\b", lowered[match.end() :]):
+                continue
+            clause = re.split(r"[.;,]|\b(?:and|but)\b", lowered[: match.start()])[-1]
+            directive_matches = list(directives.finditer(clause))
+            if not directive_matches:
+                positive.add(engine)
+                continue
+            directive = directive_matches[-1]
+            between = clause[directive.end() :]
+            words = re.findall(r"[a-z]+", between)
+            directive_tail = clause[directive.start() :]
+            if re.match(
+                r"(?:don't|dont|do not|not|no|without)\s+(?:\w+\s+){0,2}restraints?\b",
+                directive_tail,
+            ):
+                positive.add(engine)
+            elif all(word in filler for word in words):
+                negative.add(engine)
+            else:
+                ambiguous.add(engine)
+    return positive, negative, ambiguous
+
+
 def _positive_matches(text: str, pattern: str) -> list[re.Match[str]]:
     """Return option matches that are not locally negated."""
     return [match for match in re.finditer(pattern, text) if not _is_negated(text, match.start())]
+
+
+def _removed_engines(lowered: str) -> set[str]:
+    """Engines directly negated or explicitly removed in one chat turn."""
+    return _engine_mention_classes(lowered)[1]
+
+
+def _ambiguous_engines(lowered: str) -> set[str]:
+    """Engine mentions whose local negation scope is unclear."""
+    return _engine_mention_classes(lowered)[2]
 
 
 def _named_force_fields(lowered: str) -> list[str]:
@@ -148,13 +309,8 @@ def _named_engines(lowered: str) -> list[str]:
     only = re.search(rf"\bonly\s+({'|'.join(map(re.escape, schemas.ENGINES))})\b", lowered)
     if only:
         return [only.group(1)]
-    found: list[tuple[int, str]] = []
-    for engine in schemas.ENGINES:
-        for match in _positive_matches(lowered, rf"\b{re.escape(engine)}\b"):
-            if engine == "amber" and re.match(r"\s+force field\b", lowered[match.end() :]):
-                continue
-            found.append((match.start(), engine))
-    return list(dict.fromkeys(engine for _, engine in sorted(found)))
+    positive = _engine_mention_classes(lowered)[0]
+    return [engine for engine in schemas.ENGINES if engine in positive]
 
 
 def _forbids_restraints(lowered: str) -> bool:
@@ -169,9 +325,6 @@ def _requested_face(lowered: str) -> list[int] | None:
         match = re.search(pattern, lowered)
         if match:
             return [int(group.replace(" ", "")) for group in match.groups()]
-    bare = {match.groups() for match in _BARE_FACE.finditer(lowered)}
-    if len(bare) == 1:
-        return [int(group) for group in bare.pop()]
     return None
 
 
@@ -253,10 +406,9 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     ) or re.search(r"\b(\d+)\s+(?:\w+\s+)?(?:residues|units)\s+(?:per|in\s+each)\s+chain", lowered)
     if dp_match:
         fields["degree_polymerization"] = int(dp_match.group(1))
-    if fields.get("shape") == "slab":
-        face = _requested_face(lowered)
-        if face is not None:
-            fields["face"] = face
+    face = _requested_face(lowered)
+    if face is not None and fields.get("shape") in {None, "slab"}:
+        fields["face"] = face
     fibril_match = re.search(r"\b(18|24|36)[ -]chains?\s+(?:\w+\s+)?fibril\b", lowered)
     if fibril_match:
         fields["fibril_model"] = f"{fibril_match.group(1)}-chain"
@@ -319,11 +471,16 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
 
 
 def _require_prompt_alignment(  # noqa: PLR0912
-    prompt: str, request: Mapping[str, Any]
+    prompt: str,
+    request: Mapping[str, Any],
+    *,
+    explicit_fields: Mapping[str, Any] | None = None,
 ) -> None:
     """Refuse silent omissions, field swaps and anything the user did not ask for."""
     lowered = prompt.lower()
-    explicit = _explicit_prompt_fields(prompt)
+    explicit = (
+        dict(explicit_fields) if explicit_fields is not None else _explicit_prompt_fields(prompt)
+    )
     for field, expected in explicit.items():
         if request.get(field) != expected:
             raise AssistantError(_MISMATCH_MESSAGES[field])
@@ -365,7 +522,9 @@ def _require_prompt_alignment(  # noqa: PLR0912
         raise AssistantError("assistant proposed restraints without selecting chains or layers")
 
 
-def _proposal_schema_for_prompt(prompt: str) -> dict[str, Any]:
+def _proposal_schema_for_prompt(
+    prompt: str, *, explicit_fields: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """Pin stated fields and withhold restraint fields the user did not ask for.
 
     The model can then neither omit or reassign a stated value nor emit a
@@ -374,7 +533,9 @@ def _proposal_schema_for_prompt(prompt: str) -> dict[str, Any]:
     """
     schema = copy.deepcopy(PROPOSAL_SCHEMA)
     request_schema = schema["properties"]["request"]
-    explicit = _explicit_prompt_fields(prompt)
+    explicit = (
+        dict(explicit_fields) if explicit_fields is not None else _explicit_prompt_fields(prompt)
+    )
     for field in set(request_schema["properties"]).difference(explicit):
         request_schema["properties"].pop(field)
     for field, value in explicit.items():
@@ -384,23 +545,54 @@ def _proposal_schema_for_prompt(prompt: str) -> dict[str, Any]:
     return schema
 
 
-def _preflight_questions(prompt: str) -> tuple[str, ...]:
+def _preflight_questions(
+    prompt: str,
+    *,
+    explicit_fields: Mapping[str, Any] | None = None,
+    dry_only_confirmed: bool = False,
+) -> tuple[str, ...]:
     """Questions that must be answered before asking a model for a proposal."""
     lowered = prompt.lower()
-    explicit = _explicit_prompt_fields(prompt)
-    questions: list[str] = []
+    explicit = (
+        dict(explicit_fields) if explicit_fields is not None else _explicit_prompt_fields(prompt)
+    )
+    questions = [
+        f"Should {engine.upper()} output be written?"
+        for engine in sorted(_ambiguous_engines(lowered))
+    ]
     if "allomorph" not in explicit:
         questions.append("Which cellulose, chitin or mannan allomorph should be built?")
     if "shape" not in explicit:
         questions.append("Which shape should be built: unit cell, bulk, crystal, slab or fibril?")
-    if len(_named_force_fields(lowered)) > 1:
+    if explicit_fields is None and len(_named_force_fields(lowered)) > 1:
         questions.append("Which one of the named force fields should be used?")
+    force_field = explicit.get("force_field")
+    engines = explicit.get("engines", [])
+    polarizable_scope = POLARIZABLE_SCOPES.get(str(force_field))
+    if polarizable_scope is not None and not engines:
+        choices = ", ".join(
+            engine_display_name(engine) for engine in sorted(polarizable_scope.engines)
+        )
+        questions.append(f"Which engine should the {force_field} build target: {choices}?")
+    if polarizable_scope is not None and "chain_boundary" not in explicit:
+        boundaries = sorted(polarizable_scope.chain_boundaries)
+        if boundaries == ["finite"]:
+            questions.append(
+                "Polarizable runnable builds currently require finite chains; "
+                "should chain_boundary be finite?"
+            )
+        else:
+            choices = ", ".join(boundaries)
+            questions.append(
+                "Polarizable runnable builds currently require these chain boundaries: "
+                f"{choices}. Which should be used?"
+            )
     if not _forbids_restraints(lowered) and not {
         "restrain_chains",
         "restrain_layers",
     }.intersection(explicit):
         questions.append("Which chain IDs or layer IDs should be restrained?")
-    if re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
+    if not dry_only_confirmed and re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
         questions.append(
             "Hydration is not part of the current CelluloseForge build schema; "
             "should this request generate only the dry cellulose structure?"
@@ -412,6 +604,36 @@ def _string_list(value: object, field: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise AssistantError(f"assistant returned an invalid {field} list")
     return tuple(value)
+
+
+def _validate_polarizable_request(fields: Mapping[str, Any]) -> None:
+    """Refuse polarizable combinations that cannot produce runnable output."""
+    force_field = fields.get("force_field")
+    if not isinstance(force_field, str) or force_field not in POLARIZABLE_SCOPES:
+        return
+    scope = POLARIZABLE_SCOPES[force_field]
+    polymer = fields.get("polymer", "cellulose")
+    if polymer not in scope.polymers:
+        raise AssistantError(
+            f"{force_field} currently supports only: {', '.join(sorted(scope.polymers))}"
+        )
+    engines = set(fields.get("engines", []))
+    if engines.difference(scope.engines):
+        raise AssistantError(
+            f"{force_field} supports only these runnable engines: "
+            f"{', '.join(sorted(scope.engines))}"
+        )
+    boundary = fields.get("chain_boundary")
+    if boundary is not None and boundary not in scope.chain_boundaries:
+        raise AssistantError(
+            f"{force_field} periodic-chain output is not runnable through the assistant; "
+            "use finite chains"
+        )
+    shape = fields.get("shape")
+    if shape is not None and shape not in scope.shapes:
+        raise AssistantError(
+            f"{force_field} runnable assistant builds are: {', '.join(sorted(scope.shapes))}"
+        )
 
 
 def validate_proposal(value: Mapping[str, Any], *, model: str) -> AssistantProposal:
@@ -441,13 +663,15 @@ def validate_proposal(value: Mapping[str, Any], *, model: str) -> AssistantPropo
     )
 
 
-def propose_with_ollama(
+def propose_with_ollama(  # noqa: PLR0913
     prompt: str,
     *,
     model: str = DEFAULT_MODEL,
     base_url: str = DEFAULT_OLLAMA_URL,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     allow_remote: bool = False,
+    explicit_fields: Mapping[str, Any] | None = None,
+    dry_only_confirmed: bool = False,
 ) -> AssistantProposal:
     """Ask a local Ollama server for one schema-constrained proposal."""
     if not prompt.strip():
@@ -455,14 +679,21 @@ def propose_with_ollama(
     host = urllib.parse.urlsplit(base_url).hostname
     if not allow_remote and host not in _LOOPBACK_HOSTS:
         raise AssistantError("the Ollama endpoint must be local (127.0.0.1, localhost or ::1)")
-    explicit = _explicit_prompt_fields(prompt)
+    explicit = (
+        dict(explicit_fields) if explicit_fields is not None else _explicit_prompt_fields(prompt)
+    )
+    _validate_polarizable_request(explicit)
     unsupported_force_field = explicit.get("force_field")
     if unsupported_force_field not in (None, *ASSISTANT_FORCE_FIELDS):
         raise AssistantError(f"assistant force field is not enabled yet: {unsupported_force_field}")
-    questions = _preflight_questions(prompt)
+    questions = _preflight_questions(
+        prompt,
+        explicit_fields=explicit_fields,
+        dry_only_confirmed=dry_only_confirmed,
+    )
     if questions:
         return AssistantProposal(
-            request=_explicit_prompt_fields(prompt),
+            request=explicit,
             assumptions=(),
             questions=questions,
             model=model,
@@ -471,7 +702,7 @@ def propose_with_ollama(
         "model": model,
         "stream": False,
         "think": False,
-        "format": _proposal_schema_for_prompt(prompt),
+        "format": _proposal_schema_for_prompt(prompt, explicit_fields=explicit_fields),
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
@@ -497,13 +728,157 @@ def propose_with_ollama(
     if not isinstance(value, Mapping):
         raise AssistantError("Ollama returned a non-object proposal")
     proposal = validate_proposal(value, model=model)
-    _require_prompt_alignment(prompt, proposal.request)
-    return proposal
+    _require_prompt_alignment(prompt, proposal.request, explicit_fields=explicit_fields)
+    # Deterministic preflight owns required questions. Model-written questions
+    # are advisory and must never hide a complete, schema-pinned proposal.
+    return AssistantProposal(proposal.request, (), (), proposal.model)
+
+
+def _proposal_payload(proposal: AssistantProposal) -> dict[str, Any]:
+    """Return the stable representation shown in the conversation."""
+    engines = frozenset(proposal.request.get("engines", []))
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "request": proposal.request,
+        "assumptions": proposal.assumptions,
+        "questions": proposal.questions,
+        "model": proposal.model,
+        "status": "proposal_only_not_executed",
+        # Deterministic, from the declared registry: never written by the model.
+        "limitations": [
+            limit.summary
+            for limit in limitations_for(
+                force_field=str(proposal.request.get("force_field", "none")),
+                polymer=str(proposal.request.get("polymer", "cellulose")),
+                shape=(str(proposal.request["shape"]) if "shape" in proposal.request else None),
+                audience="assistant",
+            )
+            if not limit.general
+            if not limit.engines or bool(limit.engines & engines)
+        ],
+    }
+
+
+def run_chat(  # noqa: PLR0912, PLR0915
+    *,
+    model: str = DEFAULT_MODEL,
+    base_url: str = DEFAULT_OLLAMA_URL,
+    allow_remote: bool = False,
+    input_stream: TextIO | None = None,
+    output_stream: TextIO | None = None,
+) -> int:
+    """Run the stateful local assistant without executing a build."""
+    source = input_stream or sys.stdin
+    sink = output_stream or sys.stdout
+    session = ChatSession(turns=[])
+    print("CelluloseForge Assistant", file=sink)
+    print(f"Local model: {model}", file=sink)
+    print("Describe the system you want. I will ask for anything missing.", file=sink)
+    print("No files are written and no build is executed.", file=sink)
+    print("General limits:", file=sink)
+    for limit in LIMITATIONS:
+        if limit.general:
+            print(f"- {limit.summary}", file=sink)
+    print("Use /limits after describing a build for request-specific limits.", file=sink)
+    print("Commands: /show, /limits, /reset, /help, /quit", file=sink)
+    while True:
+        if source is sys.stdin:
+            print("\nYou> ", end="", flush=True, file=sink)
+        line = source.readline()
+        if not line:
+            print("\nChat ended.", file=sink)
+            return 0
+        text = line.strip()
+        if not text:
+            continue
+        command = text.lower()
+        if command in {"/quit", "/exit", "quit", "exit"}:
+            print("Chat ended.", file=sink)
+            return 0
+        if command == "/help":
+            print(
+                "Describe a build and answer follow-up questions naturally. "
+                "Use /show to inspect remembered text, /limits to list what "
+                "CelluloseForge does not do or has not validated, /reset to start "
+                "over, or /quit to leave.",
+                file=sink,
+            )
+            continue
+        if command == "/reset":
+            session.reset()
+            print("Request cleared. What would you like to build?", file=sink)
+            continue
+        if command == "/limits":
+            selected = {
+                "force_field": session.fields.get("force_field"),
+                "polymer": session.fields.get("polymer"),
+                "shape": session.fields.get("shape"),
+            }
+            session_engines = frozenset(session.fields.get("engines", []))
+            if not any(selected.values()) and not session_engines:
+                limits = tuple(
+                    limit
+                    for limit in LIMITATIONS
+                    if limit.general or limit.code == "assistant_proposal_only"
+                )
+            else:
+                limits = tuple(
+                    limit
+                    for limit in limitations_for(**selected, audience="assistant")
+                    if not limit.engines or bool(limit.engines & session_engines)
+                )
+            for limit in limits:
+                print(f"- {limit.summary}", file=sink)
+            continue
+        if command == "/show":
+            print(session.prompt or "No request has been entered yet.", file=sink)
+            continue
+        if text.startswith("/"):
+            print(f"Unknown command: {text}. Use /help for available commands.", file=sink)
+            continue
+        snapshot = copy.deepcopy(session)
+        try:
+            notices = session.add(text)
+            proposal = propose_with_ollama(
+                session.prompt,
+                model=model,
+                base_url=base_url,
+                allow_remote=allow_remote,
+                explicit_fields=session.fields,
+                dry_only_confirmed=session.dry_only_confirmed,
+            )
+        except AssistantClarificationError as clarification:
+            session = snapshot
+            print("I need a little more information:", file=sink)
+            print(f"- {clarification}", file=sink)
+            continue
+        except AssistantError as error:
+            session = snapshot
+            print(f"I could not safely interpret that request: {error}", file=sink)
+            if "404" in str(error) or "not found" in str(error).lower():
+                print(f"Install the model with: ollama pull {model}", file=sink)
+            elif "connection" in str(error).lower() or "refused" in str(error).lower():
+                print("Start the Ollama application, then try again.", file=sink)
+            else:
+                print("Please rephrase that turn; the earlier request was kept.", file=sink)
+            continue
+        for notice in notices:
+            print(f"Updated: {notice}.", file=sink)
+        if proposal.questions:
+            session.awaiting_dry_confirmation = any(
+                "Hydration" in question for question in proposal.questions
+            )
+            print("I need a little more information:", file=sink)
+            for question in proposal.questions:
+                print(f"- {question}", file=sink)
+            continue
+        print("Here is the validated proposal (not executed):", file=sink)
+        print(json.dumps(_proposal_payload(proposal), indent=2), file=sink)
+        print("Use /reset for another system or /quit to leave.", file=sink)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Propose a CelluloseForge build with local Ollama")
-    parser.add_argument("prompt", help="natural-language build request")
+    parser = argparse.ArgumentParser(description="Chat with CelluloseForge using local Ollama")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--ollama-url", default=DEFAULT_OLLAMA_URL)
     parser.add_argument(
@@ -512,29 +887,11 @@ def main(argv: list[str] | None = None) -> int:
         help="permit a non-local --ollama-url; the request text then leaves this machine",
     )
     args = parser.parse_args(argv)
-    try:
-        proposal = propose_with_ollama(
-            args.prompt,
-            model=args.model,
-            base_url=args.ollama_url,
-            allow_remote=args.allow_remote_ollama,
-        )
-    except AssistantError as error:
-        parser.error(str(error))
-    print(
-        json.dumps(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "request": proposal.request,
-                "assumptions": proposal.assumptions,
-                "questions": proposal.questions,
-                "model": proposal.model,
-                "status": "proposal_only_not_executed",
-            },
-            indent=2,
-        )
+    return run_chat(
+        model=args.model,
+        base_url=args.ollama_url,
+        allow_remote=args.allow_remote_ollama,
     )
-    return 0
 
 
 if __name__ == "__main__":

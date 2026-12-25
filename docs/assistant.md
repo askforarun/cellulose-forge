@@ -1,11 +1,12 @@
 # Local AI build assistant
 
-CelluloseForge includes a proposal-only natural-language assistant. Scientific
+CelluloseForge includes a conversational, proposal-only natural-language assistant. Scientific
 request fields are extracted deterministically from explicit phrases and
 pinned in the same typed build schema used by the MCP server. A local
 [Ollama](https://ollama.com/) model can explain that fixed request and phrase
 remaining questions, after which CelluloseForge validates the result and
-prints JSON for review.
+shows a validated proposal for review. The conversation remembers earlier
+answers, so users do not need to encode a complete build in one long command.
 It does **not** construct a system, run an engine, choose an output directory
 or overwrite a file.
 
@@ -17,16 +18,34 @@ Install Ollama separately, then download the default free local model:
 ollama pull qwen3:8b
 ```
 
-With CelluloseForge installed, request a proposal:
+With CelluloseForge installed, start a conversation:
 
 ```bash
-cellulose-forge-assistant \
-  "Build a finite cellulose I-beta (110) slab with DP 12"
+cellulose-forge chat --model qwen3:8b
 ```
 
-The output has `status: proposal_only_not_executed`, the proposed `request`,
-documented `assumptions`, and any `questions` that must be answered. Review it
-before translating it into a normal `cellulose-forge build` invocation.
+Then describe what you want in ordinary language and answer follow-up questions:
+
+```text
+You> I want a cellulose surface.
+Assistant> Which cellulose, chitin or mannan allomorph should be built?
+
+You> I-beta, face 110, finite chains with DP 12.
+Assistant> Here is the validated proposal (not executed): ...
+```
+
+Use `/show` to inspect what the session remembers, `/limits` to list the
+declared [limitations](limitations.md) that apply so far, `/reset` to discuss
+another system, and `/quit` to leave. General limits are printed once when the
+session starts. Every proposal also carries only its request-specific
+`limitations` list, filtered by force field, polymer and shape and taken from
+that registry rather than written by the model. The final proposal has
+`status: proposal_only_not_executed`, the proposed `request`, documented
+`assumptions`, and any remaining `questions`. Review it before translating it
+into a normal `cellulose-forge build` invocation.
+
+The old long-prompt one-shot command has been removed. The supported user
+interface is the conversational `cellulose-forge chat` session.
 
 ## Safety contract
 
@@ -48,9 +67,17 @@ before translating it into a normal `cellulose-forge build` invocation.
 
 ## Current scope
 
-The assistant currently proposes coordinate-only, GLYCAM06j-1, CHARMM36,
-OpenFF Sage, OPLS-AA and OPLS-AA-SEI builds. Polarizable backends require
-external parameter sources and are not enabled in this proposal interface.
+The assistant proposes coordinate-only, GLYCAM06j-1, CHARMM36, OpenFF Sage,
+OPLS-AA, OPLS-AA-SEI, CHARMM Drude and AMOEBA builds. Polarizable requests are
+deliberately narrower than the ordinary CLI:
+
+- CHARMM Drude: runnable finite-chain cellulose slabs and fibrils for NAMD,
+  OpenMM or both;
+- AMOEBA: runnable finite-chain cellulose slabs and fibrils for OpenMM.
+
+The assistant never asks the model to invent external parameter paths. Those
+paths remain trusted CLI inputs or MCP server launch options. Periodic-chain
+polarizable output and unsupported engines are refused rather than downgraded.
 All normal CLI compatibility and scientific validation rules still apply.
 
 Choose another installed local model with `--model`, or change the local
