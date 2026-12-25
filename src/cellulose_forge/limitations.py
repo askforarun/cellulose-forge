@@ -110,20 +110,15 @@ def polarizable_scope_text(force_field: str) -> str:
 LIMITATIONS: tuple[Limitation, ...] = (
     Limitation(
         "polymer_only",
-        "Builds contain the polymer only. There is no option to add water, ions or other "
-        "molecules; solvate with the MD engine's own tools.",
+        "CelluloseForge builds the requested carbohydrate structure and its force-field "
+        "topology. It does not currently add solvent, ions or other components; add them "
+        "using tools appropriate to the chosen MD engine.",
         general=True,
     ),
     Limitation(
         "inputs_not_production",
         "CelluloseForge writes structures, topologies and starting run inputs. It does not run "
         "production MD, and the generated run inputs are starting points, not protocols.",
-        general=True,
-    ),
-    Limitation(
-        "accuracy_not_validated",
-        "Validation covers correct construction and cross-engine energy agreement, not "
-        "force-field accuracy. Do not describe any build as an accuracy-validated model.",
         general=True,
     ),
     Limitation(

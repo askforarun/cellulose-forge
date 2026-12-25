@@ -145,12 +145,12 @@
 
 \begin{frame}{What this tutorial shows}
   \Large
-  \begin{enumerate}
-    \item Install CelluloseForge.
-    \item Choose the easiest interface for your setup.
-    \item Describe the cellulose system in plain language.
-    \item Review the request and generated build report.
-  \end{enumerate}
+  \begin{description}
+    \item[Step 1:] Install CelluloseForge.
+    \item[Step 2:] Choose the easiest interface for your setup.
+    \item[Step 3:] Describe the cellulose system in plain language.
+    \item[Step 4:] Review the request and generated build report.
+  \end{description}
 \end{frame}
 
 \begin{frame}[fragile]{Step 1: install CelluloseForge}
@@ -168,20 +168,17 @@ cellulose-forge --help
 cellulose-forge chat --help
 cellulose-forge-mcp --help
   \end{lstlisting}
-  \begin{alertblock}{Recording gate}
-    Record these commands only after the PyPI release containing the chat and MCP entry points. Version 1.4.0 does not contain them.
-  \end{alertblock}
 \end{frame}
 
-\begin{frame}{Choose your interface}
+\begin{frame}{Step 2: choose your interface}
   \small
   \begin{tabular}{@{}p{0.29\textwidth}p{0.27\textwidth}p{0.34\textwidth}@{}}
     \toprule
     What you use & Start here & Do you need MCP? \\
     \midrule
-    Codex or Claude Code in the repository & Talk directly to the agent & Optional \\
+    Codex or Claude Code in VS Code, a desktop app, or the terminal & Open the repository and ask the agent directly & Optional \\
     GitHub Copilot in VS Code & Connect the MCP server & Yes, for typed tools \\
-    Free local AI & Start local chat & No \\
+    Free local AI with Ollama & Run \texttt{cellulose-forge chat} & No \\
     No AI & Run the normal CLI & No \\
     \bottomrule
   \end{tabular}
@@ -191,7 +188,7 @@ cellulose-forge-mcp --help
   \end{block}
 \end{frame}
 
-\begin{frame}{The example used throughout}
+\begin{frame}{Step 3: describe the cellulose system}
   \Large
   \begin{block}{Request}
     Build a finite cellulose I$\beta$ (110) slab with DP 12, four chains per layer,
@@ -202,13 +199,14 @@ cellulose-forge-mcp --help
   The same request works with a coding agent, Copilot, local Ollama chat, or the normal CLI.
 \end{frame}
 
-\begin{frame}[fragile]{Path 1: Codex or Claude Code}
+\begin{frame}[fragile]{Step 3, Path 1: Codex or Claude Code}
   \begin{lstlisting}[style=shell]
-You> Use CelluloseForge to propose a finite
-     cellulose I-beta (110) slab with DP 12,
-     4 chains per layer, 4 layers, 12 angstrom
-     longitudinal padding, CHARMM36 and GROMACS.
-     Do not build until I approve.
+Claude Code
+Welcome back Arun!
+Model: Opus 5
+Repository: ~/Downloads/cellulose_forge
+
+> Describe the system you want to build.
   \end{lstlisting}
   \begin{itemize}
     \item The agent can inspect the repository and run the CLI directly.
@@ -217,7 +215,7 @@ You> Use CelluloseForge to propose a finite
   \end{itemize}
 \end{frame}
 
-\begin{frame}[fragile]{Path 2: GitHub Copilot with MCP}
+\begin{frame}[fragile]{Step 3, Path 2: GitHub Copilot with MCP}
   \begin{lstlisting}[style=shell]
 # Install CelluloseForge
 pip install cellulose-forge
@@ -234,36 +232,34 @@ cellulose-forge-mcp --help
   \end{enumerate}
 \end{frame}
 
-\begin{frame}[fragile]{Copilot conversation}
-  \begin{lstlisting}[style=shell]
-You> Propose a finite cellulose I-beta (110)
-     slab with DP 12, 4 chains per layer,
-     4 layers, 12 angstrom longitudinal padding,
-     CHARMM36 and GROMACS.
-     Do not build until I approve.
-
-Copilot> [calls CelluloseForge MCP tools]
-         Here is the validated request ...
-
-You> Build it in ibeta_110_dp12.
-  \end{lstlisting}
-  Copilot handles the conversation. CelluloseForge creates
-  \texttt{\textasciitilde/cf-builds/ibeta\_110\_dp12} inside the configured MCP workspace.
+\begin{frame}{Step 3, Path 2: Copilot conversation}
+  \centering
+  \IfFileExists{Screenshot 2026-12-25 at 21.50.17 (2).png}{%
+    \includegraphics[
+      width=\textwidth,
+      height=0.80\textheight,
+      keepaspectratio
+    ]{Screenshot 2026-12-25 at 21.50.17 (2).png}%
+  }{%
+    \begin{block}{Local recording image}
+      Open VS Code with CelluloseForge, connect Copilot to the MCP server, and show the proposed tool call before approval.
+    \end{block}%
+  }
 \end{frame}
 
-\begin{frame}{Path 3: free local AI}
+\begin{frame}{Step 3, Path 3: free local AI}
   \begin{enumerate}
     \item Install Ollama on your computer.
     \item Download one free local model.
     \item Confirm that Ollama can see the model.
     \item Start the CelluloseForge conversation.
   \end{enumerate}
-  \begin{block}{What runs where?}
-    Ollama runs the AI model locally. CelluloseForge checks the scientific request and controls the build.
+  \begin{block}{Local AI agent}
+    \texttt{cellulose-forge chat} is a local AI agent powered by an Ollama model and constrained by CelluloseForge's deterministic scientific rules.
   \end{block}
 \end{frame}
 
-\begin{frame}[fragile]{Install a free local agent}
+\begin{frame}[fragile]{Step 3, Path 3: install a local model}
   \begin{enumerate}
     \item Download and install Ollama from \url{https://ollama.com/download}.
     \item Open Ollama once after installation.
@@ -284,7 +280,7 @@ ollama list
   \end{block}
 \end{frame}
 
-\begin{frame}[fragile]{Start the CelluloseForge conversation}
+\begin{frame}[fragile]{Step 3, Path 3: start CelluloseForge chat}
   \begin{lstlisting}[style=shell]
 cellulose-forge chat \
   --model qwen3:8b \
@@ -298,7 +294,7 @@ cellulose-forge chat \
   \end{alertblock}
 \end{frame}
 
-\begin{frame}[fragile]{Local chat example}
+\begin{frame}[fragile]{Step 3, Path 3: local chat example}
   \begin{lstlisting}[style=shell,basicstyle=\ttfamily\footnotesize]
 You> I want a cellulose surface.
 Assistant> Which allomorph should be built?
@@ -319,11 +315,13 @@ Assistant> Build completed successfully.
 \end{frame}
 
 \begin{frame}[fragile]{Read the declared limitations}
+  \textbf{Inside \texttt{cellulose-forge chat}:}
   \begin{lstlisting}[style=shell]
-# Inside local chat
 You> /limits
+  \end{lstlisting}
 
-# Outside chat
+  \textbf{In the terminal, outside chat:}
+  \begin{lstlisting}[style=shell]
 cellulose-forge limitations
 cellulose-forge limitations --force-field charmm-drude
   \end{lstlisting}
@@ -348,7 +346,7 @@ cellulose-forge limitations --force-field charmm-drude
   \end{block}
 \end{frame}
 
-\begin{frame}[fragile]{Path 4: normal CLI}
+\begin{frame}[fragile]{Step 3, Path 4: normal CLI}
   \begin{lstlisting}[style=shell]
 cellulose-forge build \
   --polymer cellulose \
@@ -366,7 +364,7 @@ cellulose-forge build \
   The CLI remains the simplest option for scripts and reproducible automation.
 \end{frame}
 
-\begin{frame}{Review before building}
+\begin{frame}{Step 4: review before building}
   \Large
   Confirm these values:
   \vspace{0.25cm}
@@ -382,7 +380,7 @@ cellulose-forge build \
   \end{block}
 \end{frame}
 
-\begin{frame}[fragile]{Check the generated result}
+\begin{frame}[fragile]{Step 4: check the generated build report}
   \begin{lstlisting}[style=shell]
 cd ibeta_110_dp12
 ls

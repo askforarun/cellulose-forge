@@ -179,7 +179,7 @@ def test_server_instructions_state_the_general_limitations(tmp_path: Path) -> No
     _info, instructions, limits = anyio.run(scenario)
 
     assert instructions is not None
-    assert "no option to add water" in instructions
+    assert "does not currently add solvent" in instructions
     assert "limits=true" in instructions
     assert "tell the user which limits apply" in instructions
     assert _received_tokens(instructions) <= 300

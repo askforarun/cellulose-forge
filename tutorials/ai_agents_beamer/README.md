@@ -25,7 +25,8 @@ a CelluloseForge release containing `cellulose-forge chat` and
 release into a clean environment and rerun every command shown in the deck.
 
 The recorded local-model workflow uses the tested `qwen3:8b` model. The smaller
-`nemotron-3-nano:4b` remains an alternative, but it can time out on longer turns.
+`nemotron-3-nano:4b` remains an alternative; rerun the full slide dialogue
+with it before recording against it.
 Model names should be rechecked against the
 official Ollama library before recording:
 

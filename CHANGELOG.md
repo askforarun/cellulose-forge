@@ -4,6 +4,32 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-25
+
+### Fixed
+
+- The local chat assistant no longer asks the model to echo deterministically
+  extracted numeric lists (the Miller face, restraint chain and layer IDs, and
+  restraint force constants).
+  Code merges them into the proposal before validation. This removes a stall
+  in which `nemotron-3-nano:4b` stopped at the `face` value of every slab
+  request until the 300 s timeout, and the model can no longer alter them.
+- Position-restraint conversations now ask for a missing force constant before
+  presenting a buildable proposal, and a bare numeric follow-up is accepted.
+- A restraint force written as three components, such as `restraint force
+  1000 500 0`, is now kept as stated. It was previously reduced to the first
+  value on all three axes. `force constant 1000`, `1000kJ` and `1e3` are
+  understood, and a force of zero is refused with an explanation.
+- `remove the restraints`, `drop the restraints` and `cancel the restraints`
+  now remove restraints, including while a restraint question is pending.
+- The chat no longer presents a proposal that the builder would refuse for a
+  missing value. It asks for crystal repeats, the slab face, slab length, the
+  chain boundary, the fibril model and DP, and a force field when restraints
+  are requested, before the model is contacted. Bare replies such as `110`,
+  `periodic`, `2x2x2` and `18-chain` answer those questions.
+- `/show` lists every accepted turn and the current settings. It previously
+  dropped earlier turns once restraints were removed.
+
 ## 1.5.0 - 2026-12-25
 
 ### Added

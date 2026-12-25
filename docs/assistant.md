@@ -40,7 +40,18 @@ You> yes
 Assistant> Build completed successfully. ... -> builds/build_<id>
 ```
 
-Use `/show` to inspect what the session remembers, `/limits` to list the
+Before showing a proposal, the assistant asks for every value the builder
+requires for the chosen shape: crystal repeats for a bulk crystal; the face,
+width, thickness, length and chain boundary for a slab; the model, DP and chain
+boundary for a fibril; longitudinal padding for finite force-field chains; and
+a force constant and a force field when restraints are requested. A bare reply
+such as `110`, `periodic`, `2x2x2`, `18-chain` or `1000` answers the matching
+question. A restraint force may be one value or three values for x, y and z; a
+force of zero is refused. These questions are asked without contacting the
+model.
+
+Use `/show` to list every turn you entered and the settings currently in force,
+`/limits` to list the
 declared [limitations](limitations.md) that apply so far, `/reset` to discuss
 another system, and `/quit` to leave. General limits are printed once when the
 session starts. Every proposal also carries only its request-specific
@@ -102,6 +113,11 @@ The repository keeps realistic single-turn and multi-turn requests in
 `tests/data/assistant/golden_prompts.json`. CI evaluates every entry without
 Ollama by echoing the deterministically pinned schema through the same
 preflight, validation and alignment path used by chat.
+
+This is an extraction and guardrail regression set, not a set of buildable
+requests: it deliberately includes partial requests, questions and refusals.
+Buildability is covered separately by chat preflight tests and end-to-end build
+dialogues.
 
 Maintainers can run the same conversations against a local model separately:
 

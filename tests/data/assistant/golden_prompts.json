@@ -196,8 +196,8 @@
   },
   {
     "name": "plain_layers_answer_restraint_question",
-    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and restrain ring atoms", "layers 1 and 2"],
-    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2], "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"]}
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and restrain ring atoms", "layers 1 and 2", "1000"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2], "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"], "restraint_force": [1000.0, 1000.0, 1000.0]}
   },
   {
     "name": "remove_restraints_later",
@@ -206,8 +206,8 @@
   },
   {
     "name": "add_restraints_after_none",
-    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and no restraints", "Restrain layers 1 and 2"],
-    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2]}
+    "turns": ["Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36 and no restraints", "Restrain layers 1 and 2", "1000"],
+    "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "slab", "chain_boundary": "finite", "force_field": "charmm36", "degree_polymerization": 12, "face": [1, 1, 0], "restrain_layers": [1, 2], "restraint_force": [1000.0, 1000.0, 1000.0]}
   },
   {
     "name": "periodic_boundary_conditions_not_chains",

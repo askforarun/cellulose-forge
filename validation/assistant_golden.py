@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run the assistant golden conversations deterministically or with local Ollama."""
+"""Run extraction and guardrail golden conversations with echo or local Ollama.
+
+The shared cases intentionally include partial requests, questions and refusals.
+They are not a corpus of buildable CelluloseForge requests.
+"""
 
 from __future__ import annotations
 
@@ -56,6 +60,7 @@ def _set_pending(session: assistant.ChatSession, questions: tuple[str, ...]) -> 
     session.awaiting_restraint_selector = any(
         "chain IDs or layer IDs" in item for item in questions
     )
+    session.awaiting_restraint_force = any("restraint force" in item.lower() for item in questions)
 
 
 def _echo_proposal(session: assistant.ChatSession) -> assistant.AssistantProposal:

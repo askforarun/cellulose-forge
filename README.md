@@ -30,6 +30,8 @@
 > It explains installation, supported AI
 > workflows, explicit build approval, scientific limitations, validation
 > evidence and the non-AI command-line route.
+> `cellulose-forge chat` is a local AI agent powered by an Ollama model and
+> constrained by CelluloseForge's deterministic scientific rules.
 
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
@@ -1502,11 +1504,13 @@ the measured token budgets.
 
 ### Local AI build assistant
 
-`cellulose-forge chat` starts a guarded conversation backed by a local Ollama
-model. Describe the system naturally, answer follow-up questions, and review
-the validated proposal. CelluloseForge manages the model, deterministic
-request extraction and scientific guardrails behind the conversation. It
-never runs a build, chooses an output path or overwrites files.
+`cellulose-forge chat` is a local AI agent powered by an Ollama model and
+constrained by CelluloseForge's deterministic scientific rules. Describe the
+system naturally, answer follow-up questions, and review the validated
+proposal. CelluloseForge manages the model, deterministic request extraction
+and scientific guardrails behind the conversation. It runs a build only after
+explicit approval, chooses a protected workspace output automatically and
+never overwrites an existing build.
 The guarded schema includes the non-polarizable backends plus runnable finite
 CHARMM Drude (NAMD/OpenMM) and AMOEBA (OpenMM) cellulose slabs and fibrils.
 External polarizable parameter locations are never selected by the model.

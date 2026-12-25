@@ -90,7 +90,16 @@ def test_chat_collects_answers_until_a_proposal_is_complete(
                 model="test",
             )
         return assistant.AssistantProposal(
-            request={"polymer": "cellulose", "shape": "slab", "allomorph": "I-beta"},
+            request={
+                "polymer": "cellulose",
+                "shape": "slab",
+                "allomorph": "I-beta",
+                "face": [1, 1, 0],
+                "chain_boundary": "periodic",
+                "chains_per_layer": 4,
+                "layers": 4,
+                "degree_polymerization": 12,
+            },
             assumptions=(),
             questions=(),
             model="test",
@@ -333,6 +342,8 @@ def test_finite_force_field_slab_approval_requires_build_dimensions() -> None:
             "chain_boundary": "finite",
             "force_field": "charmm36",
             "engines": ["gromacs"],
+            "face": [1, 1, 0],
+            "degree_polymerization": 12,
         }
     )
 
@@ -371,7 +382,8 @@ def test_ollama_refuses_semantically_misaligned_proposal(
 
     with pytest.raises(assistant.AssistantError, match="degree of polymerization"):
         assistant.propose_with_ollama(
-            "Build an I-beta 110 slab DP 12 with ring atoms in layers 2 and 3"
+            "Build an I-beta 110 slab DP 12 with ring atoms in layers 2 and 3 "
+            "and restraint force 500"
         )
 
 
@@ -1001,6 +1013,8 @@ def test_every_proposal_states_its_limitations_deterministically(
                 "chain_boundary": "finite",
                 "force_field": "amoeba",
                 "engines": ["openmm"],
+                "face": [1, 1, 0],
+                "degree_polymerization": 12,
                 "chains_per_layer": 4,
                 "layers": 4,
                 "padding_longitudinal": 12,
@@ -1018,8 +1032,8 @@ def test_every_proposal_states_its_limitations_deterministically(
 
     shown = sink.getvalue()
     payload = json.loads(shown[shown.index("{") : shown.rindex("}") + 1])
-    assert "no option to add water" in shown
-    assert not any("no option to add water" in text for text in payload["limitations"])
+    assert "does not currently add solvent" in shown
+    assert not any("does not currently add solvent" in text for text in payload["limitations"])
     assert any("no independent Tinker energy comparison" in text for text in payload["limitations"])
     assert not any("single unit cell" in text for text in payload["limitations"])
     assert not any("CHARMM Drude:" in text for text in payload["limitations"])
@@ -1058,7 +1072,7 @@ def test_limits_before_a_request_show_only_general_and_assistant_limits() -> Non
     assistant.run_chat(input_stream=io.StringIO("/limits\n/quit\n"), output_stream=sink)
 
     shown = sink.getvalue()
-    assert "no option to add water" in shown
+    assert "does not currently add solvent" in shown
     assert "requires explicit approval before building" in shown
     assert "CHARMM Drude:" not in shown
     assert "AMOEBA:" not in shown
@@ -1114,6 +1128,38 @@ def test_pending_restraint_selector_handles_words_containing_to_for_chains() -> 
 
     assert session.fields["restrain_chains"] == [1, 2]
     assert session.awaiting_restraint_selector is False
+
+
+@pytest.mark.parametrize("answer", ["1000", "1000 kJ mol^-1 nm^-2", "restraint force 1000"])
+def test_pending_restraint_force_accepts_a_numeric_answer(answer: str) -> None:
+    session = assistant.ChatSession(
+        turns=["restrain ring atoms in layers 1 and 2"],
+        fields={
+            "restrain_layers": [1, 2],
+            "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"],
+        },
+        awaiting_restraint_force=True,
+    )
+
+    session.add(answer)
+
+    assert session.fields["restraint_force"] == [1000.0, 1000.0, 1000.0]
+    assert session.awaiting_restraint_force is False
+
+
+def test_restraint_selector_without_force_asks_for_force_before_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_if_called(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("Ollama must not be called before restraint force is specified")
+
+    monkeypatch.setattr(assistant.urllib.request, "urlopen", fail_if_called)
+    proposal = assistant.propose_with_ollama(
+        "Build a finite cellulose I-beta 110 slab DP 12 with CHARMM36; "
+        "restrain ring atoms in layers 1 to 2"
+    )
+
+    assert proposal.questions == ("What restraint force in kJ mol^-1 nm^-2 should be used?",)
 
 
 def test_restraints_can_be_removed_without_reset() -> None:
@@ -1181,3 +1227,240 @@ def test_polarizable_scope_uses_a_distinct_error() -> None:
                 "engines": ["openmm"],
             }
         )
+
+
+def test_pinned_integer_lists_are_written_by_code_not_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Small models can stall on nested integer arrays, so they never see them."""
+    prompt = (
+        "Build a finite coordinate-only cellulose III-I face 110 slab DP 12 with "
+        "4 chains per layer, 4 layers and longitudinal padding 12"
+    )
+    sent: dict[str, Any] = {}
+
+    def respond(request: Any, **_: Any) -> io.BytesIO:
+        sent.update(json.loads(request.data))
+        properties = sent["format"]["properties"]["request"]["properties"]
+        echoed = {field: rule["const"] for field, rule in properties.items()}
+        # A misbehaving model that still invents a face must not win.
+        echoed["face"] = [0, 1, 0]
+        content = {"schema_version": "1", "request": echoed, "assumptions": [], "questions": []}
+        return io.BytesIO(json.dumps({"message": {"content": json.dumps(content)}}).encode())
+
+    monkeypatch.setattr(assistant.urllib.request, "urlopen", respond)
+
+    proposal = assistant.propose_with_ollama(prompt)
+
+    request_schema = sent["format"]["properties"]["request"]
+    assert "face" not in request_schema["properties"]
+    assert "face" not in request_schema["required"]
+    assert request_schema["properties"]["allomorph"] == {"const": "III-I"}
+    assert request_schema["additionalProperties"] is False
+    assert proposal.request["face"] == [1, 1, 0]
+    assert proposal.request["allomorph"] == "III-I"
+
+
+def test_code_owned_fields_cover_only_pinned_numeric_lists() -> None:
+    explicit = {
+        "face": [1, 1, 0],
+        "restrain_layers": [1, 2],
+        "restraint_force": [1000.0, 1000.0, 1000.0],
+        "engines": ["gromacs"],
+        "restrain_atom_names": ["C1"],
+        "layers": 4,
+        "shape": "slab",
+    }
+    assert assistant._code_owned_fields(explicit) == {
+        "face": [1, 1, 0],
+        "restrain_layers": [1, 2],
+        "restraint_force": [1000.0, 1000.0, 1000.0],
+    }
+
+
+@pytest.mark.parametrize(
+    ("request_fields", "expected"),
+    [
+        ({"shape": "crystal"}, "unit-cell repeats"),
+        ({"shape": "bulk"}, "unit-cell repeats"),
+        ({"shape": "slab", "chain_boundary": "periodic"}, "Which crystal face"),
+        ({"shape": "slab", "face": [1, 1, 0]}, "finite or periodic"),
+        ({"shape": "slab", "face": [1, 1, 0], "chain_boundary": "periodic"}, "chains per layer"),
+        ({"shape": "slab", "face": [1, 1, 0], "chain_boundary": "periodic"}, "degree of polymer"),
+        ({"shape": "fibril", "chain_boundary": "finite"}, "Which fibril model"),
+        ({"shape": "fibril", "fibril_model": "18-chain"}, "degree of polymerization"),
+        (
+            {"shape": "unit-cell", "restrain_layers": [1], "force_field": "none"},
+            "Position restraints need a force field",
+        ),
+    ],
+)
+def test_buildability_questions_cover_every_builder_requirement(
+    request_fields: dict[str, Any], expected: str
+) -> None:
+    questions = assistant._buildability_questions(request_fields)
+
+    assert any(expected in question for question in questions)
+
+
+@pytest.mark.parametrize(
+    "request_fields",
+    [
+        {"shape": "unit-cell"},
+        {"shape": "bulk", "cells": [2, 2, 2]},
+        {
+            "shape": "slab",
+            "face": [1, 1, 0],
+            "chain_boundary": "finite",
+            "chains_per_layer": 4,
+            "layers": 4,
+            "degree_polymerization": 12,
+        },
+        {
+            "shape": "fibril",
+            "fibril_model": "18-chain",
+            "degree_polymerization": 12,
+            "chain_boundary": "periodic",
+            "force_field": "glycam",
+        },
+    ],
+)
+def test_complete_requests_need_no_buildability_question(request_fields: dict[str, Any]) -> None:
+    assert assistant._buildability_questions(request_fields) == ()
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("restraint force 1000", [1000.0, 1000.0, 1000.0]),
+        ("restraint force 1000 500 0", [1000.0, 500.0, 0.0]),
+        ("restraint force of 1000, 0, 0 kJ mol^-1 nm^-2", [1000.0, 0.0, 0.0]),
+        ("force constant 250", [250.0, 250.0, 250.0]),
+        ("restraint force 1e3", [1000.0, 1000.0, 1000.0]),
+        ("restraint force 1000, 2 2 2 cells", [1000.0, 1000.0, 1000.0]),
+        ("restraint force 1000, 4 chains per layer, 4 layers", [1000.0, 1000.0, 1000.0]),
+    ],
+)
+def test_restraint_force_keeps_stated_components(phrase: str, expected: list[float]) -> None:
+    fields = assistant._explicit_prompt_fields(
+        f"finite cellulose I-beta 110 slab DP 12 with CHARMM36, restrain layers 1 and 2, {phrase}"
+    )
+
+    assert fields["restraint_force"] == expected
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("1000", [1000.0, 1000.0, 1000.0]),
+        ("1000kJ", [1000.0, 1000.0, 1000.0]),
+        ("1e3", [1000.0, 1000.0, 1000.0]),
+        ("1000 500 0", [1000.0, 500.0, 0.0]),
+        ("force constant 750", [750.0, 750.0, 750.0]),
+    ],
+)
+def test_pending_force_question_accepts_plain_answers(answer: str, expected: list[float]) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("finite cellulose I-beta 110 slab DP 12 with CHARMM36, restrain layers 1 and 2")
+    session.awaiting_restraint_force = True
+
+    session.add(answer)
+
+    assert session.fields["restraint_force"] == expected
+    assert session.awaiting_restraint_force is False
+
+
+@pytest.mark.parametrize("answer", ["0", "0 0 0", "restraint force 0"])
+def test_zero_restraint_force_is_refused(answer: str) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("finite cellulose I-beta 110 slab DP 12 with CHARMM36, restrain layers 1 and 2")
+    session.awaiting_restraint_force = True
+
+    with pytest.raises(assistant.AssistantClarificationError, match="zero restrains nothing"):
+        session.add(answer)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "remove the restraints",
+        "drop the restraints",
+        "cancel the restraints",
+        "remove all the position restraints",
+        "delete those restraints",
+    ],
+)
+def test_restraint_removal_phrases_clear_pending_force_question(phrase: str) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("finite cellulose I-beta 110 slab DP 12 with CHARMM36, restrain layers 1 and 2")
+    session.awaiting_restraint_force = True
+
+    notices = session.add(phrase)
+
+    assert "position restraints removed" in notices
+    assert not set(session.fields).intersection(assistant._RESTRAINT_FIELDS)
+    assert session.awaiting_restraint_force is False
+
+
+@pytest.mark.parametrize(
+    ("first", "answer", "field", "expected"),
+    [
+        ("cellulose I-beta slab", "110", "face", [1, 1, 0]),
+        ("cellulose I-beta slab", "(1 0 0)", "face", [1, 0, 0]),
+        ("cellulose I-beta 110 slab", "periodic", "chain_boundary", "periodic"),
+        ("cellulose I-beta 110 slab", "finite chains", "chain_boundary", "finite"),
+        ("cellulose I-beta bulk crystal", "2 2 2", "cells", [2, 2, 2]),
+        ("cellulose I-beta bulk crystal", "3x2x4", "cells", [3, 2, 4]),
+        ("cellulose I-beta fibril", "18-chain", "fibril_model", "18-chain"),
+        ("cellulose I-beta fibril", "36", "fibril_model", "36-chain"),
+    ],
+)
+def test_bare_replies_answer_missing_build_values(
+    first: str, answer: str, field: str, expected: object
+) -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add(first)
+
+    session.add(answer)
+
+    assert session.fields[field] == expected
+
+
+def test_bare_reply_does_not_replace_a_value_already_stated() -> None:
+    session = assistant.ChatSession(turns=[])
+    session.add("cellulose I-beta 110 slab with periodic chains")
+
+    session.add("100")
+
+    assert session.fields["face"] == [1, 1, 0]
+    assert session.fields["chain_boundary"] == "periodic"
+
+
+def test_show_keeps_every_turn_after_restraints_are_removed() -> None:
+    session = assistant.ChatSession(turns=[])
+    first = "finite cellulose I-beta 110 slab DP 12 with CHARMM36, restrain layers 1 and 2"
+    session.add(first)
+    session.add("no restraints")
+
+    summary = session.summary()
+
+    assert first in summary
+    assert "no restraints" in summary
+    assert "restrain_layers" not in summary.split("Current settings:")[1]
+    session.reset()
+    assert session.summary() == "No request has been entered yet."
+
+
+def test_incomplete_request_is_questioned_before_the_model_is_contacted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the model must not be contacted for an unbuildable request")
+
+    monkeypatch.setattr(assistant.urllib.request, "urlopen", fail_if_called)
+
+    result = assistant.propose_with_ollama(
+        "Build a coordinate-only cellulose II crystal", require_buildable=True
+    )
+
+    assert any("unit-cell repeats" in question for question in result.questions)

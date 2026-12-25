@@ -97,6 +97,8 @@ class ChatSession:
     awaiting_dry_confirmation: bool = False
     awaiting_polarizable_boundary: bool = False
     awaiting_restraint_selector: bool = False
+    awaiting_restraint_force: bool = False
+    history: list[str] = dataclass_field(default_factory=list)
 
     @property
     def prompt(self) -> str:
@@ -139,6 +141,28 @@ class ChatSession:
                 updates.pop("layers", None)
                 updates[field] = values
                 self.awaiting_restraint_selector = False
+        if self.awaiting_restraint_force and _NO_RESTRAINTS.search(lowered) is None:
+            if "restraint_force" not in updates:
+                force_answer = re.fullmatch(rf"{_FORCE_VALUES}(?:\s*kj.*)?", lowered)
+                stated_force = (
+                    _force_components(force_answer.groups())
+                    if force_answer
+                    else _stated_restraint_force(lowered)
+                )
+                if stated_force is None:
+                    raise AssistantClarificationError(
+                        "What numeric restraint force in kJ mol^-1 nm^-2 should be used? "
+                        "Give one value, or three values for x, y and z."
+                    )
+                updates["restraint_force"] = stated_force
+            self.awaiting_restraint_force = False
+        else:
+            updates.update(_short_answer_fields(lowered, {**self.fields, **updates}))
+        if "restraint_force" in updates and not any(updates["restraint_force"]):
+            raise AssistantClarificationError(
+                "A restraint force of zero restrains nothing. Give a positive value in "
+                "kJ mol^-1 nm^-2, or say 'no restraints'."
+            )
         if _NO_RESTRAINTS.search(lowered) is not None:
             removed = [field for field in _RESTRAINT_FIELDS if field in self.fields]
             for field in _RESTRAINT_FIELDS:
@@ -147,6 +171,7 @@ class ChatSession:
             if removed:
                 notices.append("position restraints removed")
             self.awaiting_restraint_selector = False
+            self.awaiting_restraint_force = False
             self.turns = [
                 turn
                 for turn in self.turns
@@ -189,17 +214,27 @@ class ChatSession:
             if updates["shape"] != "fibril":
                 self.fields.pop("fibril_model", None)
         self.turns.append(stripped)
+        self.history.append(stripped)
         return tuple(notices)
+
+    def summary(self) -> str:
+        """Return every accepted turn and the settings currently in force."""
+        if not self.history:
+            return "No request has been entered yet."
+        said = "\n".join(f"- {turn}" for turn in self.history)
+        return f"You said:\n{said}\nCurrent settings:\n{json.dumps(self.fields, indent=2)}"
 
     def reset(self) -> None:
         """Forget the current request without ending the chat process."""
         self.turns.clear()
+        self.history.clear()
         self.fields.clear()
         self.hydration_requested = False
         self.dry_only_confirmed = False
         self.awaiting_dry_confirmation = False
         self.awaiting_polarizable_boundary = False
         self.awaiting_restraint_selector = False
+        self.awaiting_restraint_force = False
 
 
 _RING_ATOM_NAMES = ["C1", "C2", "C3", "C4", "C5", "O5"]
@@ -207,9 +242,14 @@ _RESTRAINT_FIELDS = ("restrain_chains", "restrain_layers", "restrain_atom_names"
 _NO_RESTRAINTS = re.compile(
     r"\bunrestrained\b"
     r"|\b(?:no|not|never|without|don't|dont)\s+(?:\w+\s+){0,3}restrain"
-    r"|\b(?:remove|drop|clear)\s+(?:all\s+)?restraints?\b"
+    r"|\b(?:remove|drop|clear|cancel|delete)\s+(?:all\s+)?"
+    r"(?:(?:the|those|these|any|my)\s+)?(?:position\s+)?restraints?\b"
     r"|\brestrain\w*\s+(?:nothing|none|no\s+\w+)\b"
 )
+_NUMBER = r"(\d+(?:\.\d+)?(?:e[+-]?\d+)?)"
+# One isotropic force constant, or three components that are not the start of a
+# longer run of numbers (for example "1000, 2 2 2 cells").
+_FORCE_VALUES = rf"{_NUMBER}(?:[\s,]+{_NUMBER}[\s,]+{_NUMBER}(?![\s,]*\d))?"
 _INDEX = r"(-?\s?[012])"
 _FACE_SEPARATED = rf"{_INDEX}[\s,]+{_INDEX}[\s,]+{_INDEX}"
 _FACE_PATTERNS = (
@@ -515,15 +555,57 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
             names.append(match.group())
         if names:
             fields["restrain_atom_names"] = list(dict.fromkeys(names))
-    force_match = re.search(
-        r"\brestraint\s+force\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)"
-        r"|\bforce\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*kj\b",
-        lowered,
-    )
-    if force_match:
-        force = float(force_match.group(1) or force_match.group(2))
-        fields["restraint_force"] = [force, force, force]
+    stated_force = _stated_restraint_force(lowered)
+    if stated_force is not None:
+        fields["restraint_force"] = stated_force
     return fields
+
+
+def _stated_restraint_force(lowered: str) -> list[float] | None:
+    """Return a force constant introduced by the words "force" or "force constant"."""
+    match = re.search(
+        rf"\b(?:restraint\s+force(?:\s+constants?)?|force\s+constants?)"
+        rf"\s*(?:of|is|=|:)?\s*{_FORCE_VALUES}",
+        lowered,
+    ) or re.search(rf"\bforce\s*(?:of|is|=|:)?\s*{_FORCE_VALUES}\s*kj", lowered)
+    return _force_components(match.groups()) if match else None
+
+
+def _force_components(groups: tuple[str | None, ...]) -> list[float]:
+    """Return x, y and z force constants from one value or three."""
+    first, second, third = groups[:3]
+    if first is None:
+        raise AssistantError("a restraint force value is required")
+    if second is None or third is None:
+        return [float(first)] * 3
+    return [float(first), float(second), float(third)]
+
+
+def _short_answer_fields(lowered: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+    """Read a bare reply to a follow-up question for a value that is still missing.
+
+    Only a reply that is nothing but the value is accepted, and only for a field
+    the current shape needs and does not yet have.
+    """
+    shape = fields.get("shape")
+    answer = lowered.strip(" .")
+    if shape in {"slab", "fibril"} and "chain_boundary" not in fields:
+        boundary = re.fullmatch(r"(finite|periodic|infinite)(?:[ -]chains?)?", answer)
+        if boundary:
+            return {"chain_boundary": "finite" if boundary.group(1) == "finite" else "periodic"}
+    if shape == "slab" and "face" not in fields:
+        face = re.fullmatch(rf"\(?\s*{_INDEX}[\s,]*{_INDEX}[\s,]*{_INDEX}\s*\)?", answer)
+        if face:
+            return {"face": [int(group.replace(" ", "")) for group in face.groups()]}
+    if shape in {"bulk", "crystal"} and "cells" not in fields:
+        cells = re.fullmatch(r"(\d+)[\s,x\u00d7]+(\d+)[\s,x\u00d7]+(\d+)", answer)
+        if cells:
+            return {"cells": [int(group) for group in cells.groups()]}
+    if shape == "fibril" and not {"fibril_model", "fibril_profile"}.intersection(fields):
+        model = re.fullmatch(r"(18|24|36)(?:[ -]?chains?)?", answer)
+        if model:
+            return {"fibril_model": f"{model.group(1)}-chain"}
+    return {}
 
 
 def _require_prompt_alignment(  # noqa: PLR0912
@@ -601,6 +683,35 @@ def _proposal_schema_for_prompt(
     return schema
 
 
+def _code_owned_fields(explicit: Mapping[str, Any]) -> dict[str, Any]:
+    """Return pinned numeric-list values that code, not the model, writes.
+
+    Some small local models stall under constrained decoding when a nested
+    numeric array such as a Miller face or restraint force is required. These
+    values are already extracted deterministically, so the model is never asked
+    to echo them.
+    """
+    return {
+        field: copy.deepcopy(value)
+        for field, value in explicit.items()
+        if isinstance(value, list)
+        and value
+        and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value)
+    }
+
+
+def _transport_schema(schema: Mapping[str, Any], withheld: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the pinned schema without the fields that code merges afterwards."""
+    transport = copy.deepcopy(dict(schema))
+    request_schema = transport["properties"]["request"]
+    for field in withheld:
+        request_schema["properties"].pop(field, None)
+    request_schema["required"] = [
+        field for field in request_schema["required"] if field not in withheld
+    ]
+    return transport
+
+
 def _preflight_questions(
     prompt: str,
     *,
@@ -643,11 +754,12 @@ def _preflight_questions(
                 "Polarizable runnable builds currently require these chain boundaries: "
                 f"{choices}. Which should be used?"
             )
-    if not _forbids_restraints(lowered) and not {
-        "restrain_chains",
-        "restrain_layers",
-    }.intersection(explicit):
-        questions.append("Which chain IDs or layer IDs should be restrained?")
+    restraint_selectors = {"restrain_chains", "restrain_layers"}.intersection(explicit)
+    if not _forbids_restraints(lowered):
+        if not restraint_selectors:
+            questions.append("Which chain IDs or layer IDs should be restrained?")
+        elif "restraint_force" not in explicit:
+            questions.append("What restraint force in kJ mol^-1 nm^-2 should be used?")
     if not dry_only_confirmed and re.search(r"\bwater\b|\bhydrat\w*\b|\bsolvat\w*\b", lowered):
         questions.append(
             "Hydration is not part of the current CelluloseForge build schema; "
@@ -656,21 +768,50 @@ def _preflight_questions(
     return tuple(questions)
 
 
-def _buildability_questions(request: Mapping[str, Any]) -> tuple[str, ...]:
-    """Return dimensions still needed before a force-field slab can be approved."""
-    if not (
-        request.get("shape") == "slab"
-        and request.get("chain_boundary") == "finite"
-        and request.get("force_field") not in {None, "none"}
-    ):
-        return ()
+def _buildability_questions(request: Mapping[str, Any]) -> tuple[str, ...]:  # noqa: PLR0912
+    """Return what the builder still needs before a proposal can be approved.
+
+    Each question mirrors a requirement the CelluloseForge CLI enforces, so a
+    proposal shown for approval is not refused for a missing value.
+    """
+    shape = request.get("shape")
+    boundary = request.get("chain_boundary")
+    force_field = request.get("force_field")
+    has_force_field = force_field not in {None, "none"}
     questions: list[str] = []
-    if not {"chains_per_layer", "slab_width"}.intersection(request):
-        questions.append("How many chains per layer, or what slab width, should be used?")
-    if not {"layers", "slab_thickness"}.intersection(request):
-        questions.append("How many layers, or what slab thickness, should be used?")
-    if "padding_longitudinal" not in request:
-        questions.append("What longitudinal padding in angstrom should separate the chain ends?")
+    if shape in {"bulk", "crystal"} and "cells" not in request:
+        questions.append(
+            "How many unit-cell repeats along a, b and c should be used, for example 2x2x2?"
+        )
+    if shape == "slab":
+        if "face" not in request:
+            questions.append("Which crystal face should the slab expose, for example face 110?")
+        if not {"chains_per_layer", "slab_width"}.intersection(request):
+            questions.append("How many chains per layer, or what slab width, should be used?")
+        if not {"layers", "slab_thickness"}.intersection(request):
+            questions.append("How many layers, or what slab thickness, should be used?")
+        if not {"degree_polymerization", "slab_length"}.intersection(request):
+            questions.append(
+                "What degree of polymerization, or what slab length, should be used "
+                "(for example DP 12)?"
+            )
+    if shape == "fibril":
+        if not {"fibril_model", "fibril_profile"}.intersection(request):
+            questions.append("Which fibril model should be used: 18-chain, 24-chain or 36-chain?")
+        if "degree_polymerization" not in request:
+            questions.append("What degree of polymerization should be used (for example DP 12)?")
+    if shape in {"slab", "fibril"}:
+        if boundary is None:
+            questions.append("Should the chains be finite or periodic along the chain axis?")
+        elif boundary == "finite" and has_force_field and "padding_longitudinal" not in request:
+            questions.append(
+                "What longitudinal padding in angstrom should separate the chain ends?"
+            )
+    if not has_force_field and set(request).intersection(_RESTRAINT_FIELDS):
+        questions.append(
+            "Position restraints need a force field. Which force field should be used, "
+            "or should the restraints be removed?"
+        )
     return tuple(questions)
 
 
@@ -746,8 +887,13 @@ def propose_with_ollama(  # noqa: PLR0913
     allow_remote: bool = False,
     explicit_fields: Mapping[str, Any] | None = None,
     dry_only_confirmed: bool = False,
+    require_buildable: bool = False,
 ) -> AssistantProposal:
-    """Ask a local Ollama server for one schema-constrained proposal."""
+    """Ask a local Ollama server for one schema-constrained proposal.
+
+    With ``require_buildable``, values the builder would refuse without are
+    asked for before the model is contacted.
+    """
     if not prompt.strip():
         raise AssistantError("a non-empty request is required")
     host = urllib.parse.urlsplit(base_url).hostname
@@ -765,6 +911,8 @@ def propose_with_ollama(  # noqa: PLR0913
         explicit_fields=explicit_fields,
         dry_only_confirmed=dry_only_confirmed,
     )
+    if not questions and require_buildable:
+        questions = _buildability_questions(explicit)
     if questions:
         return AssistantProposal(
             request=explicit,
@@ -772,11 +920,14 @@ def propose_with_ollama(  # noqa: PLR0913
             questions=questions,
             model=model,
         )
+    code_owned = _code_owned_fields(explicit)
     body = {
         "model": model,
         "stream": False,
         "think": False,
-        "format": _proposal_schema_for_prompt(prompt, explicit_fields=explicit_fields),
+        "format": _transport_schema(
+            _proposal_schema_for_prompt(prompt, explicit_fields=explicit_fields), code_owned
+        ),
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
@@ -801,6 +952,11 @@ def propose_with_ollama(  # noqa: PLR0913
         raise AssistantError("Ollama returned an invalid response") from error
     if not isinstance(value, Mapping):
         raise AssistantError("Ollama returned a non-object proposal")
+    if code_owned:
+        model_request = value.get("request")
+        if not isinstance(model_request, Mapping):
+            raise AssistantError("Ollama returned a proposal without a request object")
+        value = {**value, "request": {**model_request, **code_owned}}
     proposal = validate_proposal(value, model=model)
     _require_prompt_alignment(prompt, proposal.request, explicit_fields=explicit_fields)
     # Deterministic preflight owns required questions. Model-written questions
@@ -922,7 +1078,7 @@ def run_chat(  # noqa: PLR0912, PLR0913, PLR0915
                 print(f"- {limit.summary}", file=sink)
             continue
         if command == "/show":
-            print(session.prompt or "No request has been entered yet.", file=sink)
+            print(session.summary(), file=sink)
             continue
         if text.startswith("/"):
             print(f"Unknown command: {text}. Use /help for available commands.", file=sink)
@@ -970,6 +1126,7 @@ def run_chat(  # noqa: PLR0912, PLR0913, PLR0915
                 allow_remote=allow_remote,
                 explicit_fields=session.fields,
                 dry_only_confirmed=session.dry_only_confirmed,
+                require_buildable=True,
             )
             if not proposal.questions:
                 buildability_questions = _buildability_questions(proposal.request)
@@ -1014,6 +1171,9 @@ def run_chat(  # noqa: PLR0912, PLR0913, PLR0915
             )
             session.awaiting_restraint_selector = any(
                 "chain IDs or layer IDs" in question for question in proposal.questions
+            )
+            session.awaiting_restraint_force = any(
+                "restraint force" in question.lower() for question in proposal.questions
             )
             print("I need a little more information:", file=sink)
             for question in proposal.questions:

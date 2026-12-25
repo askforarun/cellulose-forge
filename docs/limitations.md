@@ -19,9 +19,8 @@ Selected CLI refusals begin with a stable code in square brackets. MCP returns t
 
 | Code | Applies to | Limitation |
 |---|---|---|
-| `polymer_only` | all builds | Builds contain the polymer only. There is no option to add water, ions or other molecules; solvate with the MD engine's own tools. |
+| `polymer_only` | all builds | CelluloseForge builds the requested carbohydrate structure and its force-field topology. It does not currently add solvent, ions or other components; add them using tools appropriate to the chosen MD engine. |
 | `inputs_not_production` | all builds | CelluloseForge writes structures, topologies and starting run inputs. It does not run production MD, and the generated run inputs are starting points, not protocols. |
-| `accuracy_not_validated` | all builds | Validation covers correct construction and cross-engine energy agreement, not force-field accuracy. Do not describe any build as an accuracy-validated model. |
 | `launch_configuration` | all builds | Executables and external parameter locations are launch configuration. An agent cannot set them through tool arguments and must not guess paths. |
 | `lattice_benchmark_scope` | cellulose, charmm36, glycam, openff, opls-aa, opls-aa-sei | The only accuracy-related benchmark is the anhydrous I-beta bulk lattice. It does not validate hydration, mechanics, other allomorphs, slabs or fibrils, and its per-replica data are not distributed. |
 | `benchmark_stability_scope` | charmm36, glycam, openff, opls-aa, opls-aa-sei | Long-time stability is not validated beyond the scoped anhydrous I-beta bulk benchmark; engine smoke and regression runs for other systems are short. |

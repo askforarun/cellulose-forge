@@ -209,7 +209,7 @@ def test_limitations_are_served_within_the_capability_budget(tmp_path: Path) -> 
     server = _server(tmp_path, runner)
     general = server.call("list_capabilities", {"limits": True})
     codes = {entry["code"] for entry in general.structured["limits"]}
-    assert {"polymer_only", "accuracy_not_validated", "launch_configuration"} <= codes
+    assert {"polymer_only", "launch_configuration"} <= codes
     assert "drude_scope" not in codes
     _within(general, "list_capabilities")
 
