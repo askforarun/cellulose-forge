@@ -12,6 +12,7 @@
 
 [Quick start](#quick-start) ·
 [AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf) ·
+[Interactive Jupyter tutorial](tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
 [Cross-engine validation](#-cross-engine-validation-one-model-one-energy) ·
 [Full tutorial](docs/tutorial.md) ·
 [Validation details](#validation) ·
