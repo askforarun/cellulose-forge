@@ -29,9 +29,7 @@
 > **[illustrated AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf)**.
 > It explains installation, supported AI
 > workflows, explicit build approval, scientific limitations, validation
-> evidence and the non-AI command-line route. Its LaTeX source and rebuild
-> instructions are available in the
-> [tutorial folder](tutorials/ai_agents_beamer/README.md).
+> evidence and the non-AI command-line route.
 
 CelluloseForge builds atomistic crystalline polysaccharide structures directly
 from primary diffraction data: cellulose and chitin crystals, coordinate-only
