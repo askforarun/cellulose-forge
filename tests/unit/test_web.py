@@ -106,7 +106,8 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert index.status_code == 200
         assert "Secure local session" in index.text
         assert "Skip to workspace" in index.text
-        assert "Coordinate-only structures can be built here" in index.text
+        assert "Coordinate-only, CHARMM36 and GLYCAM systems" in index.text
+        assert 'id="structure-canvas"' in index.text
         assert 'id="build-form"' in index.text
         assert 'id="review-panel"' in index.text
         assert 'id="build-confirmation"' in index.text
@@ -114,7 +115,6 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert 'id="download-job"' in index.text
         assert 'target="_blank"' in index.text
         assert "Check request" in index.text
-        assert "charmm36" not in index.text.lower()
         assert session.bootstrap_token not in index.text
 
         javascript = web.get(
@@ -128,6 +128,8 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert "setTimeout(refreshBuild, 750)" in javascript.text
         assert "setTimeout(refreshBuild, 2000)" in javascript.text
         assert "/api/v1/builds/${activeBuildId}/download" in javascript.text
+        assert "/api/v1/builds/${buildId}/structure" in javascript.text
+        assert "parsePDB" in javascript.text
 
         reused = web.get(
             "/bootstrap?token=bootstrap-secret",
@@ -700,6 +702,12 @@ def test_build_endpoints_create_inspect_and_download_one_build(tmp_path: Path) -
                 response = web.get(f"/api/v1/builds/{build_id}/{route}", headers=read_headers())
                 assert response.status_code == 200, route
                 assert str(tmp_path) not in response.text
+
+            structure = web.get(f"/api/v1/builds/{build_id}/structure", headers=read_headers())
+            assert structure.status_code == 200
+            assert structure.headers["content-type"].startswith("chemical/x-pdb")
+            assert "inline" in structure.headers["content-disposition"]
+            assert b"HETATM" in structure.content or b"ATOM  " in structure.content
 
             download = web.get(f"/api/v1/builds/{build_id}/download", headers=read_headers())
             assert download.status_code == 200

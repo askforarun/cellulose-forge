@@ -6,6 +6,12 @@ All notable changes to CelluloseForge are documented in this file.
 
 ### Added
 
+- An offline, dependency-free structure viewer in the local web interface.
+  Completed builds expose one checksum-verified PDB through a same-origin
+  read-only endpoint; the browser renders element-coloured atoms on a canvas
+  with drag rotation, wheel zoom and reset controls. No molecular coordinates
+  are sent to a remote service or loaded through third-party JavaScript.
+
 - Shared resource-safety ceilings for build requests received by the MCP
   server, chat assistant and web interface. Oversized or
   non-finite requests are refused with `CF_REQUEST_LIMIT` before output is

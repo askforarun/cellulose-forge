@@ -262,15 +262,17 @@ def _page(csrf_token: str) -> str:
           <p class="lede">Configure cellulose, chitin and mannan systems through one
           capability-aware scientific workspace.</p>
           <div class="release-note"><span>Local build</span>
-            Coordinate-only structures can be built here after deterministic review.</div>
+            Coordinate-only, CHARMM36 and GLYCAM systems can be built after review.</div>
         </div>
         <figure class="structure-preview">
-          <div class="preview-toolbar"><span>Structure preview</span><span>Coming next</span></div>
-          <div class="empty-preview" role="img" aria-label="Empty structure preview">
-            <strong>3D</strong><span>No structure loaded</span>
+          <div class="preview-toolbar"><span>Structure preview</span><span id="viewer-count">No atoms</span></div>
+          <div id="viewer-wrap" class="viewer-wrap">
+            <canvas id="structure-canvas" aria-label="Interactive molecular structure viewer"></canvas>
+            <div id="empty-preview" class="empty-preview">
+              <strong>3D</strong><span>Complete a build to inspect its structure</span>
+            </div>
           </div>
-          <figcaption>Interactive unit-cell and chain views will appear here
-            after a build.</figcaption>
+          <figcaption id="viewer-caption">Drag to rotate · scroll to zoom · double-click to reset</figcaption>
         </figure>
       </section>
       <section class="builder-grid" aria-label="Request configuration and review">
@@ -460,7 +462,11 @@ h1 span { color: #8190a6; }
 .preview-toolbar { display: flex; justify-content: space-between; padding: 1rem 1.1rem;
   border-bottom: 1px solid #223249; color: #9eacc0; font-size: .75rem; }
 .preview-toolbar span:last-child { color: #9aa9bd; }
-.empty-preview { flex: 1; min-height: 260px; display: grid; place-content: center;
+.viewer-wrap { flex: 1; min-height: 290px; position: relative; overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #17263a 0, #0b1320 72%); touch-action: none; }
+#structure-canvas { width: 100%; height: 100%; min-height: 290px; display: block; cursor: grab; }
+#structure-canvas:active { cursor: grabbing; }
+.empty-preview { position: absolute; inset: 0; display: grid; place-content: center;
   text-align: center; gap: .6rem; color: #9aa9bd; background-image:
   linear-gradient(rgba(110,168,254,.05) 1px, transparent 1px),
   linear-gradient(90deg, rgba(110,168,254,.05) 1px, transparent 1px);
@@ -675,6 +681,77 @@ const formatBytes = (bytes) => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 };
+const viewer = {atoms: [], rx: -.35, ry: .55, zoom: 1, dragging: false, x: 0, y: 0};
+const atomColours = {C: '#8fa1b7', O: '#f06767', N: '#5f8ff5', H: '#e8edf4', S: '#e5c14d', P: '#e6924f'};
+const parsePDB = (text) => {
+  const atoms = [];
+  text.split(/\r?\n/).forEach((line) => {
+    if (!line.startsWith('ATOM  ') && !line.startsWith('HETATM')) return;
+    const x = Number(line.slice(30, 38)); const y = Number(line.slice(38, 46));
+    const z = Number(line.slice(46, 54));
+    if (![x, y, z].every(Number.isFinite)) return;
+    const named = line.slice(76, 78).trim() || line.slice(12, 16).trim().replace(/^[0-9]+/, '');
+    atoms.push({x, y, z, element: (named[0] || 'C').toUpperCase()});
+  });
+  if (!atoms.length) throw new Error('The coordinate file contains no readable PDB atoms.');
+  const centre = atoms.reduce((sum, atom) => [sum[0] + atom.x, sum[1] + atom.y, sum[2] + atom.z], [0, 0, 0])
+    .map((value) => value / atoms.length);
+  atoms.forEach((atom) => { atom.x -= centre[0]; atom.y -= centre[1]; atom.z -= centre[2]; });
+  return atoms;
+};
+const drawStructure = () => {
+  const canvas = document.getElementById('structure-canvas');
+  const bounds = canvas.getBoundingClientRect();
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.floor(bounds.width * ratio));
+  canvas.height = Math.max(1, Math.floor(bounds.height * ratio));
+  const context = canvas.getContext('2d'); context.scale(ratio, ratio);
+  context.clearRect(0, 0, bounds.width, bounds.height);
+  if (!viewer.atoms.length) return;
+  const cx = Math.cos(viewer.rx); const sx = Math.sin(viewer.rx);
+  const cy = Math.cos(viewer.ry); const sy = Math.sin(viewer.ry);
+  const rotated = viewer.atoms.map((atom) => {
+    const x1 = atom.x * cy + atom.z * sy; const z1 = -atom.x * sy + atom.z * cy;
+    return {x: x1, y: atom.y * cx - z1 * sx, z: atom.y * sx + z1 * cx, element: atom.element};
+  });
+  const extent = Math.max(1, ...rotated.flatMap((atom) => [Math.abs(atom.x), Math.abs(atom.y)]));
+  const scale = .43 * Math.min(bounds.width, bounds.height) / extent * viewer.zoom;
+  const stride = Math.max(1, Math.ceil(rotated.length / 12000));
+  rotated.filter((_atom, index) => index % stride === 0).sort((a, b) => a.z - b.z).forEach((atom) => {
+    const depth = Math.max(.65, Math.min(1.35, 1 + atom.z / (extent * 8)));
+    context.beginPath(); context.arc(bounds.width / 2 + atom.x * scale,
+      bounds.height / 2 - atom.y * scale, Math.max(1.2, 2.6 * depth), 0, Math.PI * 2);
+    context.fillStyle = atomColours[atom.element] || '#b58ae8'; context.globalAlpha = .9;
+    context.fill();
+  });
+  context.globalAlpha = 1;
+};
+const resetViewer = () => { viewer.rx = -.35; viewer.ry = .55; viewer.zoom = 1; drawStructure(); };
+const loadStructure = async (buildId) => {
+  const response = await fetch(`/api/v1/builds/${buildId}/structure`);
+  if (!response.ok) throw new Error('No browser-viewable PDB is available for this build.');
+  viewer.atoms = parsePDB(await response.text()); resetViewer();
+  document.getElementById('empty-preview').hidden = true;
+  document.getElementById('viewer-count').textContent = `${viewer.atoms.length.toLocaleString()} atoms`;
+  document.getElementById('viewer-caption').textContent = 'Drag to rotate · scroll to zoom · double-click to reset';
+};
+const canvas = document.getElementById('structure-canvas');
+canvas.addEventListener('pointerdown', (event) => {
+  viewer.dragging = true; viewer.x = event.clientX; viewer.y = event.clientY;
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener('pointermove', (event) => {
+  if (!viewer.dragging) return;
+  viewer.ry += (event.clientX - viewer.x) * .01; viewer.rx += (event.clientY - viewer.y) * .01;
+  viewer.x = event.clientX; viewer.y = event.clientY; drawStructure();
+});
+canvas.addEventListener('pointerup', () => { viewer.dragging = false; });
+canvas.addEventListener('wheel', (event) => {
+  event.preventDefault(); viewer.zoom = Math.max(.25, Math.min(6, viewer.zoom * Math.exp(-event.deltaY * .001)));
+  drawStructure();
+}, {passive: false});
+canvas.addEventListener('dblclick', resetViewer);
+window.addEventListener('resize', drawStructure);
 const renderCapabilities = (polymer = 'all') => {
   const target = document.getElementById('capabilities');
   target.replaceChildren();
@@ -1047,6 +1124,11 @@ const refreshBuild = async () => {
     document.getElementById('delete-job').hidden = active;
     if (state === 'completed') {
       await loadJobDetails(activeBuildId);
+      try {
+        await loadStructure(activeBuildId);
+      } catch (error) {
+        document.getElementById('viewer-caption').textContent = String(error);
+      }
     }
     if (active) {
       clearTimeout(buildPollTimer);
@@ -1470,6 +1552,20 @@ def create_app(  # noqa: PLR0915
             media_type=download.media_type,
             filename=download.filename,
             headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+        )
+
+    @app.get("/api/v1/builds/{build_id}/structure")  # type: ignore[untyped-decorator]
+    def build_structure(build_id: str) -> Any:
+        """Serve one checksum-verified PDB to the same-origin local viewer."""
+        try:
+            structure = app.state.jobs.build_structure(build_id)
+        except ToolError as error:
+            return refused(error)
+        return runtime.file(
+            path=structure.path,
+            media_type=structure.media_type,
+            filename=structure.filename,
+            headers={"Content-Disposition": f'inline; filename="{structure.filename}"'},
         )
 
     @app.post("/api/v1/builds/{build_id}/cancel")  # type: ignore[untyped-decorator]

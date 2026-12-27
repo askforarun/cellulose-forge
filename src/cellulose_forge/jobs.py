@@ -1282,6 +1282,34 @@ class BuildJobs:
             bytes=bundle.stat().st_size,
         )
 
+    def build_structure(self, build_id: str) -> BuildDownload:
+        """A verified PDB coordinate file suitable for the local viewer."""
+        job = self._require_completed(build_id)
+        candidates = [item for item in job.files if Path(item.name).suffix.lower() == ".pdb"]
+        preferred = sorted(
+            candidates,
+            key=lambda item: (Path(item.name).name != "structure.pdb", item.name),
+        )
+        if not preferred:
+            raise ToolError(
+                "refused",
+                "this build has no PDB coordinate file for the browser viewer",
+                "download the verified bundle and open its coordinates in a molecular viewer",
+                CODE_BUNDLE_MISSING,
+            )
+        item = preferred[0]
+        directory = self.job_directory(job).resolve()
+        path = self._verified_path(directory, item.name)
+        size, digest = _checksum(path)
+        if (size, digest) != (item.bytes, item.sha256):
+            raise ToolError(
+                "failed",
+                f"artifact {item.name} changed after the build was verified",
+                "delete this build and run it again",
+                CODE_ARTIFACT_UNSAFE,
+            )
+        return BuildDownload(path, Path(item.name).name, "chemical/x-pdb", size)
+
     def cancel_build(self, build_id: str) -> dict[str, Any]:
         """Stop one queued or running build and its whole process group.
 
