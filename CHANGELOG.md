@@ -6,11 +6,21 @@ All notable changes to CelluloseForge are documented in this file.
 
 ### Added
 
-- An offline, dependency-free structure viewer in the local web interface.
-  Completed builds expose one checksum-verified PDB through a same-origin
-  read-only endpoint; the browser renders element-coloured atoms on a canvas
-  with drag rotation, wheel zoom and reset controls. No molecular coordinates
-  are sent to a remote service or loaded through third-party JavaScript.
+- The project overview illustration in the local GUI, reused from the README and served
+  as an authenticated, offline package asset beside the interactive structure preview.
+
+- An optional local-AI panel in the loopback web interface. It uses the same
+  deterministic conversation, requirement and limitation rules as
+  `cellulose-forge chat`, then copies a validated proposal into the ordinary
+  review form. The model cannot choose output paths, approve a request or
+  start a build; review and confirmation remain separate user actions.
+
+- An offline structure viewer in the local web interface. Completed builds
+  expose one checksum-verified PDB through a same-origin read-only endpoint,
+  and the page renders it with a vendored, session-authenticated copy of NGL
+  2.5.0 (MIT) that can be rotated, zoomed and reset; the PDB can also be
+  downloaded for PyMOL or VMD. No coordinates are sent to a remote service
+  and nothing is loaded from a CDN.
 
 - Shared resource-safety ceilings for build requests received by the MCP
   server, chat assistant and web interface. Oversized or
@@ -73,6 +83,23 @@ All notable changes to CelluloseForge are documented in this file.
   questions, the limitations the registry declares for the request, and the
   equivalent command line once the request is complete, without constructing a
   structure or creating a workspace.
+
+### Changed
+
+- A relative workspace given to the MCP server, chat or the web interface is
+  resolved once at launch. Build workers therefore write to
+  `<workspace>/gui-builds/<build-id>` and cannot nest the workspace path
+  beneath itself.
+- Build summaries report the number of atoms written to the coordinate file.
+  For a finite coordinate-only build this includes the chain-end atoms that
+  the crystallographic count omits.
+
+- The limitations registry now describes the tested stability scope positively:
+  the five bulk-benchmarked force fields and the supported CHARMM Drude and
+  AMOEBA systems have completed their documented validation simulations. The
+  former
+  `stability_untested` machine-readable code is renamed
+  `polarizable_stability_scope` to match the evidence.
 
 ### Fixed
 

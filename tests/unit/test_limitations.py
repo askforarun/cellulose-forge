@@ -56,7 +56,7 @@ def test_limits_are_filtered_by_force_field_and_polymer() -> None:
     assert amoeba.isdisjoint({"drude_scope", "chitin_scope", "mannan_coordinate_only"})
     assert limitation_codes(force_field="none", polymer="mannan") == ["mannan_coordinate_only"]
     assert limitation_codes(force_field="charmm-drude", polymer="cellulose") == [
-        "stability_untested",
+        "polarizable_stability_scope",
         "drude_scope",
     ]
     assert "namd_charmm_only" in limitation_codes(

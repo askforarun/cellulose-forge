@@ -152,14 +152,16 @@ LIMITATIONS: tuple[Limitation, ...] = (
     ),
     Limitation(
         "benchmark_stability_scope",
-        "Long-time stability is not validated beyond the scoped anhydrous I-beta bulk "
-        "benchmark; engine smoke and regression runs for other systems are short.",
+        "Stability was evaluated in the anhydrous I-beta bulk benchmark. Results apply "
+        "to the tested systems and protocols; other geometries and allomorphs have "
+        "shorter engine and regression coverage.",
         force_fields=_BENCHMARKED,
     ),
     Limitation(
-        "stability_untested",
-        "Production-length stability is not established; only short engine smoke or regression "
-        "runs have been performed.",
+        "polarizable_stability_scope",
+        "CHARMM Drude stability was evaluated for the documented hydrated cellulose slab and "
+        "protocols. AMOEBA validation used static cellulose-water cluster energies and does "
+        "not establish molecular-dynamics stability.",
         force_fields=frozenset({"charmm-drude", "amoeba"}),
     ),
     Limitation(

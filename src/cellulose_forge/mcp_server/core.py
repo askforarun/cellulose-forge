@@ -168,6 +168,10 @@ class ServerConfig:
     build_timeout_seconds: float = 3600.0
     lock_timeout_seconds: float = WORKSPACE_LOCK_TIMEOUT_SECONDS
 
+    def __post_init__(self) -> None:
+        """Anchor a relative workspace once, before any worker changes directory."""
+        object.__setattr__(self, "workspace", self.workspace.expanduser().resolve())
+
 
 def estimate_tokens(value: object) -> int:
     """Deterministic token estimate: ceil(characters / 4) of compact JSON."""
@@ -814,7 +818,14 @@ def report_engines(report: Mapping[str, Any]) -> list[str]:
 
 def report_atom_count(report: Mapping[str, Any]) -> int | None:
     """Atom count recorded by any report flavour."""
-    for key in ("force_field_atom_count", "atom_count", "crystallographic_atom_count"):
+    # A finite coordinate-only build writes chain-end atoms the crystal count
+    # omits, so the count of atoms actually written is preferred over it.
+    for key in (
+        "force_field_atom_count",
+        "atom_count",
+        "written_atom_count",
+        "crystallographic_atom_count",
+    ):
         value = report.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
             return value

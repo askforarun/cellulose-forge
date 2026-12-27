@@ -9,7 +9,7 @@ description = "Crystallography-first builder for simulation-ready cellulose and 
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/cellulose_forge/web/vendor/NGL-LICENSE.txt"]
 authors = [
   { name = "Arun Srikanth Sridhar" },
 ]
@@ -83,6 +83,9 @@ Changelog = "https://github.com/askforarun/cellulose-forge/blob/main/CHANGELOG.m
 [tool.hatch.build.targets.wheel]
 packages = ["src/cellulose_forge"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"docs/assets/celluloseforge-force-fields-banner.png" = "cellulose_forge/web/assets/celluloseforge-force-fields-banner.png"
+
 # The source distribution is an explicit allowlist: the working tree also holds
 # literature, manuscripts and local outputs that must never be published.
 [tool.hatch.build.targets.sdist]
@@ -93,6 +96,7 @@ only-include = [
   "CHANGELOG.md",
   "CITATION.cff",
   "pyproject.toml",
+  "docs/assets/celluloseforge-force-fields-banner.png",
 ]
 
 [tool.pytest.ini_options]
@@ -119,6 +123,7 @@ target-version = "py311"
 extend-exclude = [
   "legacy",
   "tmp",
+  "tutorials/jupyter/*.ipynb",
   "validation/results",
 ]
 

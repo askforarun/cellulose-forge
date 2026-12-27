@@ -151,7 +151,7 @@ def test_server_refuses_to_start_without_a_workspace(monkeypatch: pytest.MonkeyP
     with pytest.raises(SystemExit):
         config_from_arguments([])
     monkeypatch.setenv("CELLULOSE_FORGE_MCP_WORKSPACE", "/tmp/somewhere")
-    assert config_from_arguments([]).workspace == Path("/tmp/somewhere")
+    assert config_from_arguments([]).workspace == Path("/tmp/somewhere").resolve()
 
 
 def test_unknown_arguments_and_wrong_types_are_refused(tmp_path: Path) -> None:
@@ -226,7 +226,7 @@ def test_limitations_are_served_within_the_capability_budget(tmp_path: Path) -> 
             _within(response, "list_capabilities")
     drude = server.call("list_capabilities", {"limits": True, "force_field": "charmm-drude"})
     assert [entry["code"] for entry in drude.structured["limits"]] == [
-        "stability_untested",
+        "polarizable_stability_scope",
         "drude_scope",
     ]
     assert "finite" in drude.structured["limits"][-1]["summary"]
@@ -1615,3 +1615,12 @@ def test_fibril_profile_reaches_the_cli_as_one_comma_separated_value(tmp_path: P
 )
 def test_default_engine_matches_the_cli(force_field: str, engines: list[str]) -> None:
     assert core.normalize_build_request({"force_field": force_field})["engines"] == engines
+
+
+def test_the_reported_atom_count_is_the_number_of_atoms_written() -> None:
+    """Finite coordinate-only builds write chain-end atoms the crystal count omits."""
+    finite = {"crystallographic_atom_count": 2688, "written_atom_count": 2736}
+    assert core.report_atom_count(finite) == 2736
+    assert core.report_atom_count({"crystallographic_atom_count": 672}) == 672
+    assert core.report_atom_count({"force_field_atom_count": 10, "written_atom_count": 9}) == 10
+    assert core.report_atom_count({"written_atom_count": True}) is None

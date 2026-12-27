@@ -64,6 +64,23 @@ request through the same guarded build adapter used by MCP.
 The old long-prompt one-shot command has been removed. The supported user
 interface is the conversational `cellulose-forge chat` session.
 
+## Local web interface
+
+The loopback web interface also includes an optional local-AI panel. Launch it
+with the same Ollama model selection used by chat:
+
+```bash
+cellulose-forge gui --workspace ~/cf-builds --assistant-model qwen3:8b
+```
+
+The panel asks the same deterministic questions and applies the same request
+schema, scope checks, resource ceilings and limitations registry as chat. A
+complete proposal fills the normal GUI form and opens its deterministic review.
+It does not approve or start the build: the user must still review the command
+preview and confirm through the ordinary GUI controls. Only the conversation
+message is accepted by the assistant endpoint; output paths, overwrite controls
+and executable settings are not model inputs.
+
 ## Safety contract
 
 - The assistant never receives output paths, overwrite controls, executable

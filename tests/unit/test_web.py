@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import socket
 import sys
@@ -15,11 +16,13 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from cellulose_forge import cli
+from cellulose_forge.assistant import AssistantProposal
 from cellulose_forge.jobs import BuildJobs
 from cellulose_forge.limitations import LIMITATIONS, limitations_for
 from cellulose_forge.mcp_server.core import ServerConfig, ToolError, capability_rows
 from cellulose_forge.web.app import (
     CSRF_HEADER,
+    HERO_IMAGE_ASSET,
     MAX_REQUEST_BODY_BYTES,
     WebSecurity,
     _declared_length_error,
@@ -42,6 +45,17 @@ def security() -> WebSecurity:
         csrf_token="csrf-secret",
         cookie_name="cf_gui_test_cookie",
     )
+
+
+def test_server_config_anchors_a_relative_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    config = ServerConfig(workspace=Path("gui-builds"))
+
+    assert config.workspace == tmp_path / "gui-builds"
+    assert not config.workspace.exists()
 
 
 def client(tmp_path: Path, session: WebSecurity | None = None) -> TestClient:
@@ -71,6 +85,13 @@ def mutation_headers() -> dict[str, str]:
     }
 
 
+def proposal(request: dict[str, Any], questions: tuple[str, ...] = ()) -> Any:
+    def respond(_prompt: str, **kwargs: Any) -> AssistantProposal:
+        return AssistantProposal(request, (), questions, str(kwargs["model"]))
+
+    return respond
+
+
 def test_health_requires_exact_host_and_fetch_metadata(tmp_path: Path) -> None:
     with client(tmp_path) as web:
         response = web.get("/api/v1/health", headers={"Host": HOST, "Sec-Fetch-Site": "none"})
@@ -96,7 +117,7 @@ def test_health_requires_exact_host_and_fetch_metadata(tmp_path: Path) -> None:
         assert rebinding.status_code == 400
 
 
-def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None:
+def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None:  # noqa: PLR0915
     session = security()
     with client(tmp_path, session) as web:
         bootstrap(web)
@@ -106,8 +127,27 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert index.status_code == 200
         assert "Secure local session" in index.text
         assert "Skip to workspace" in index.text
-        assert "Coordinate-only, CHARMM36 and GLYCAM systems" in index.text
-        assert 'id="structure-canvas"' in index.text
+        assert "Create a simulation-ready crystalline carbohydrate structure" in index.text
+        assert "checks the combination before generating files" in index.text
+        assert "Describe the structure you want in plain language" in index.text
+        assert "Guarded by CelluloseForge's schema" in index.text
+        assert "Guarded by the installed core" not in index.text
+        assert "Scientific builder" not in index.text
+        assert "Local by design" not in index.text
+        assert "Know before you build" not in index.text
+        assert "Evidence and boundaries" not in index.text
+        assert "Supported coordinate and force-field systems" not in index.text
+        assert 'id="structure-viewer"' in index.text
+        assert 'src="/static/vendor/ngl.js"' in index.text
+        assert 'src="/static/assets/celluloseforge-force-fields-banner.png"' in index.text
+        assert "CelluloseForge overview of crystal geometries" in index.text
+        assert "Download PDB for PyMOL/VMD" in index.text
+        assert "Position restraints (optional)" in index.text
+        assert "For slabs and fibrils" in index.text
+        assert "Bounded build log" not in index.text
+        assert ">Build log<" in index.text
+        assert 'id="assistant-form"' in index.text
+        assert "It cannot start a build" in index.text
         assert 'id="build-form"' in index.text
         assert 'id="review-panel"' in index.text
         assert 'id="build-confirmation"' in index.text
@@ -124,12 +164,47 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert "innerHTML" not in javascript.text
         assert "textContent" in javascript.text
         assert "reviewedRequest" in javascript.text
+        assert "useWorker: false" in javascript.text
+        assert "new NGL.Stage" in javascript.text
+
+        stylesheet = web.get(
+            "/static/app.css", headers={"Host": HOST, "Sec-Fetch-Site": "same-origin"}
+        )
+        assert ".empty-preview[hidden] { display: none; }" in stylesheet.text
+        assert "pointer-events: none" in stylesheet.text
+
+        ngl = web.get(
+            "/static/vendor/ngl.js",
+            headers={"Host": HOST, "Sec-Fetch-Site": "same-origin"},
+        )
+        assert ngl.status_code == 200
+        assert ngl.headers["content-type"].startswith("text/javascript")
+        assert hashlib.sha256(ngl.content).hexdigest() == (
+            "899faaef030db03b9d57d9d70f049adde0e7eb4bac28881f7e28eb0127204511"
+        )
+        assert b"sourceMappingURL" not in ngl.content
+
+        hero_image = web.get(
+            "/static/assets/celluloseforge-force-fields-banner.png",
+            headers={"Host": HOST, "Sec-Fetch-Site": "same-origin"},
+        )
+        assert hero_image.status_code == 200
+        assert hero_image.headers["content-type"].startswith("image/png")
+        assert hero_image.content == HERO_IMAGE_ASSET.read_bytes()
         assert "'none', 'charmm36', 'glycam', 'openff', 'opls-aa', 'opls-aa-sei'" in javascript.text
         assert "setTimeout(refreshBuild, 750)" in javascript.text
         assert "setTimeout(refreshBuild, 2000)" in javascript.text
         assert "/api/v1/builds/${activeBuildId}/download" in javascript.text
         assert "/api/v1/builds/${buildId}/structure" in javascript.text
-        assert "parsePDB" in javascript.text
+        assert "parsePDB" not in javascript.text
+        assert "'/api/v1/assistant/turn'" in javascript.text
+        assert "payload.status === 'proposal'" in javascript.text
+        assert "cells: 'e.g. 2 2 2'" in javascript.text
+        assert "face: 'e.g. 1 1 0'" in javascript.text
+        assert "request-limitations" not in javascript.text
+        assert "load('/api/v1/limitations'" not in javascript.text
+        assert "empty = 'None'" in javascript.text
+        assert "document.getElementById('build-form').reset()" in javascript.text
 
         reused = web.get(
             "/bootstrap?token=bootstrap-secret",
@@ -138,6 +213,26 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         )
         assert reused.status_code == 410
         assert "already used" in reused.text
+
+
+def test_ngl_asset_requires_the_launch_session(tmp_path: Path) -> None:
+    with client(tmp_path) as web:
+        response = web.get(
+            "/static/vendor/ngl.js",
+            headers={"Host": HOST, "Sec-Fetch-Site": "none"},
+        )
+
+    assert response.status_code == 401
+
+
+def test_hero_image_requires_the_launch_session(tmp_path: Path) -> None:
+    with client(tmp_path) as web:
+        response = web.get(
+            "/static/assets/celluloseforge-force-fields-banner.png",
+            headers={"Host": HOST, "Sec-Fetch-Site": "none"},
+        )
+
+    assert response.status_code == 401
 
 
 def test_capabilities_and_limits_come_from_core(tmp_path: Path) -> None:
@@ -218,6 +313,87 @@ def test_request_preflight_uses_shared_schema_requirements_and_limits(tmp_path: 
         assert server_owned.status_code == 422
         assert "unknown argument" in server_owned.json()["message"]
         assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize(
+    "request_payload",
+    [
+        {
+            "polymer": "cellulose",
+            "allomorph": "I-beta",
+            "shape": "slab",
+            "face": [1, 1, 0],
+            "chains_per_layer": 4,
+            "layers": 4,
+            "degree_polymerization": 4,
+            "chain_boundary": "finite",
+            "vacuum": 30,
+            "padding_longitudinal": 12,
+            "force_field": "charmm36",
+            "engines": ["gromacs"],
+            "restrain_layers": [1, 2],
+            "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"],
+            "restraint_force": [1000.0, 1000.0, 1000.0],
+        },
+        {
+            "polymer": "cellulose",
+            "allomorph": "I-beta",
+            "shape": "fibril",
+            "fibril_model": "18-chain",
+            "degree_polymerization": 4,
+            "chain_boundary": "finite",
+            "vacuum": 30,
+            "padding_longitudinal": 12,
+            "force_field": "charmm36",
+            "engines": ["gromacs"],
+            "restrain_chains": [1, 2],
+            "restrain_atom_names": ["C1", "C2", "C3", "C4", "C5", "O5"],
+            "restraint_force": [1000.0, 500.0, 0.0],
+        },
+    ],
+)
+def test_preflight_preserves_meaningful_slab_and_fibril_restraints(
+    tmp_path: Path, request_payload: dict[str, Any]
+) -> None:
+    with client(tmp_path) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/requests/validate", headers=mutation_headers(), json=request_payload
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    for field in (
+        "restrain_layers",
+        "restrain_chains",
+        "restrain_atom_names",
+        "restraint_force",
+    ):
+        if field in request_payload:
+            assert response.json()["request"][field] == request_payload[field]
+
+
+def test_preflight_refuses_restraints_without_a_force_field(tmp_path: Path) -> None:
+    with client(tmp_path) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/requests/validate",
+            headers=mutation_headers(),
+            json={
+                "polymer": "cellulose",
+                "allomorph": "I-beta",
+                "shape": "fibril",
+                "fibril_model": "18-chain",
+                "degree_polymerization": 4,
+                "chain_boundary": "finite",
+                "restrain_chains": [1, 2],
+                "restraint_force": [1000.0, 1000.0, 1000.0],
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "incomplete"
+    assert "restraints.force_field" in {item["key"] for item in response.json()["requirements"]}
 
 
 @pytest.mark.parametrize(
@@ -587,8 +763,21 @@ def test_gui_cli_passes_server_owned_configuration(
 ) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_run_gui(config: ServerConfig, *, port: int, open_browser: bool) -> int:
-        captured.update(config=config, port=port, open_browser=open_browser)
+    def fake_run_gui(
+        config: ServerConfig,
+        *,
+        port: int,
+        open_browser: bool,
+        assistant_model: str,
+        ollama_url: str,
+    ) -> int:
+        captured.update(
+            config=config,
+            port=port,
+            open_browser=open_browser,
+            assistant_model=assistant_model,
+            ollama_url=ollama_url,
+        )
         return 0
 
     monkeypatch.setattr("cellulose_forge.web.run_gui", fake_run_gui)
@@ -608,6 +797,8 @@ def test_gui_cli_passes_server_owned_configuration(
     assert captured["config"].workspace == tmp_path
     assert captured["port"] == 9123
     assert captured["open_browser"] is False
+    assert captured["assistant_model"] == "qwen3:8b"
+    assert captured["ollama_url"] == "http://127.0.0.1:11434"
 
 
 def test_gui_cli_explains_missing_optional_dependencies(
@@ -771,6 +962,121 @@ def test_build_endpoints_return_stable_codes_without_local_detail(tmp_path: Path
         jobs.shutdown(wait=False)
 
 
+ASSISTANT_SLAB = {
+    "polymer": "cellulose",
+    "allomorph": "I-beta",
+    "shape": "slab",
+    "face": [1, 1, 0],
+    "chains_per_layer": 4,
+    "layers": 4,
+    "degree_polymerization": 12,
+    "chain_boundary": "finite",
+    "padding_longitudinal": 12,
+    "force_field": "none",
+}
+
+
+def test_assistant_proposal_populates_the_shared_review_without_building(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    app = create_app(
+        ServerConfig(workspace=workspace),
+        port=PORT,
+        security=security(),
+        assistant_proposer=proposal(ASSISTANT_SLAB),
+    )
+    with TestClient(app, base_url=ORIGIN) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/assistant/turn",
+            headers=mutation_headers(),
+            json={"message": "Build a finite cellulose I-beta 110 slab"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "proposal"
+    assert payload["request"] == payload["review"]["request"]
+    assert payload["review"]["status"] == "ok"
+    assert payload["message"].endswith("Nothing has been built.")
+    assert not workspace.exists()
+
+
+def test_assistant_questions_preserve_state_without_contacting_the_builder(tmp_path: Path) -> None:
+    partial = {"polymer": "cellulose", "shape": "slab"}
+    app = create_app(
+        ServerConfig(workspace=tmp_path / "workspace"),
+        port=PORT,
+        security=security(),
+        assistant_proposer=proposal(partial, ("Which cellulose allomorph?",)),
+    )
+    with TestClient(app, base_url=ORIGIN) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/assistant/turn",
+            headers=mutation_headers(),
+            json={"message": "Build a cellulose slab"},
+        )
+        shown = web.post(
+            "/api/v1/assistant/turn", headers=mutation_headers(), json={"message": "/show"}
+        )
+
+    assert response.json()["status"] == "questions"
+    assert response.json()["questions"] == ["Which cellulose allomorph?"]
+    assert shown.json()["request"]["shape"] == "slab"
+    assert not (tmp_path / "workspace").exists()
+
+
+def test_assistant_proposal_cannot_bypass_shared_scope_refusals(tmp_path: Path) -> None:
+    invalid = {
+        "polymer": "mannan",
+        "allomorph": "I",
+        "shape": "bulk",
+        "cells": [2, 2, 2],
+        "chain_boundary": "periodic",
+        "force_field": "glycam",
+        "engines": ["gromacs"],
+    }
+    app = create_app(
+        ServerConfig(workspace=tmp_path / "workspace"),
+        port=PORT,
+        security=security(),
+        assistant_proposer=proposal(invalid),
+    )
+    with TestClient(app, base_url=ORIGIN) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/assistant/turn",
+            headers=mutation_headers(),
+            json={"message": "Build it"},
+        )
+        shown = web.post(
+            "/api/v1/assistant/turn", headers=mutation_headers(), json={"message": "/show"}
+        )
+
+    assert response.status_code == 422
+    assert response.json()["status"] == "refused"
+    assert shown.json()["request"] == {}
+    assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"message": 7},
+        {"message": "hello", "output": "/tmp/escape"},
+        {"message": "hello", "overwrite": True},
+    ],
+)
+def test_assistant_endpoint_accepts_only_a_message(tmp_path: Path, body: dict[str, Any]) -> None:
+    with client(tmp_path) as web:
+        bootstrap(web)
+        response = web.post("/api/v1/assistant/turn", headers=mutation_headers(), json=body)
+
+    assert response.status_code == 422
+    assert "only one string field" in response.json()["message"]
+
+
 def test_cancelling_a_running_build_is_wired_and_deleting_it_is_refused(tmp_path: Path) -> None:
     waiting = "import sys, time\ntime.sleep(300)\n"
     builder = lambda _request, output: [sys.executable, "-c", waiting, str(output)]  # noqa: E731
@@ -813,3 +1119,26 @@ def test_web_wording_lives_in_the_limitations_registry() -> None:
         for limit in LIMITATIONS
         if limit.web_summary is None
     )
+
+
+def test_the_review_placeholder_is_hidden_once_a_request_is_reviewed(tmp_path: Path) -> None:
+    """A class that sets ``display`` needs its own rule to honour ``hidden``."""
+    with client(tmp_path) as web:
+        bootstrap(web)
+        headers = {"Host": HOST, "Sec-Fetch-Site": "same-origin"}
+        css = web.get("/static/app.css", headers=headers).text
+
+    assert ".review-empty[hidden] { display: none; }" in css
+    assert ".empty-preview[hidden] { display: none; }" in css
+
+
+def test_form_lists_refuse_fractions_and_keep_names_whole(tmp_path: Path) -> None:
+    with client(tmp_path) as web:
+        bootstrap(web)
+        headers = {"Host": HOST, "Sec-Fetch-Site": "same-origin"}
+        script = web.get("/static/app.js", headers=headers).text
+
+    # An integer list is never truncated, and only numeric lists split on "x".
+    assert "parseInt" not in script
+    assert "Number.isInteger(item)" in script
+    assert "numeric ? /[\\s,x]+/ : /[\\s,]+/" in script

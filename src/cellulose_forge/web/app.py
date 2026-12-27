@@ -6,17 +6,30 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hmac
 import json
 import secrets
 import socket
 import threading
 import webbrowser
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
 from cellulose_forge import __version__
+from cellulose_forge.assistant import (
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    AssistantClarificationError,
+    AssistantError,
+    AssistantProposal,
+    AssistantScopeError,
+    ChatSession,
+    propose_with_ollama,
+)
 from cellulose_forge.jobs import BuildJobs, BuildStateError, UnknownBuildError
 from cellulose_forge.limitations import limitations_for
 from cellulose_forge.mcp_server.core import (
@@ -31,10 +44,143 @@ from cellulose_forge.service import review_build_request, web_build_schema
 DEFAULT_GUI_PORT = 8765
 MAX_PORT = 65535
 MAX_REQUEST_BODY_BYTES = 64 * 1024
+NGL_ASSET = Path(__file__).with_name("vendor") / "ngl.js"
+HERO_IMAGE_NAME = "celluloseforge-force-fields-banner.png"
+HERO_IMAGE_ASSET = Path(__file__).with_name("assets") / HERO_IMAGE_NAME
+if not HERO_IMAGE_ASSET.is_file():
+    # The wheel places the existing documentation image beside the web package.
+    # A source checkout serves the same tracked file directly from docs/assets.
+    HERO_IMAGE_ASSET = Path(__file__).resolve().parents[3] / "docs" / "assets" / HERO_IMAGE_NAME
 SESSION_COOKIE_PREFIX = "cf_gui_"
 CSRF_HEADER = "X-CelluloseForge-CSRF"
 FETCH_SITES = frozenset({"none", "same-origin"})
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+AssistantProposer = Callable[..., AssistantProposal]
+
+
+class WebAssistant:
+    """One launch-local guarded conversation that can only propose requests."""
+
+    def __init__(
+        self,
+        *,
+        model: str = DEFAULT_MODEL,
+        base_url: str = DEFAULT_OLLAMA_URL,
+        proposer: AssistantProposer = propose_with_ollama,
+    ) -> None:
+        self.model = model
+        self.base_url = base_url
+        self.proposer = proposer
+        self.session = ChatSession(turns=[])
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _mark_questions(session: ChatSession, questions: tuple[str, ...]) -> None:
+        session.awaiting_dry_confirmation = any("Hydration" in item for item in questions)
+        session.awaiting_polarizable_boundary = any("chain_boundary" in item for item in questions)
+        session.awaiting_restraint_selector = any(
+            "chain IDs or layer IDs" in item for item in questions
+        )
+        session.awaiting_restraint_force = any(
+            "restraint force" in item.lower() for item in questions
+        )
+
+    def _limits(self, fields: Mapping[str, Any]) -> list[dict[str, str]]:
+        force_field = str(fields.get("force_field", "none"))
+        engines = frozenset(str(item) for item in fields.get("engines", []))
+        return [
+            {"code": limit.code, "summary": limit.summary_for("web")}
+            for limit in limitations_for(
+                force_field=force_field,
+                polymer=(str(fields["polymer"]) if "polymer" in fields else None),
+                shape=(str(fields["shape"]) if "shape" in fields else None),
+                audience="web",
+            )
+            if not limit.engines or bool(limit.engines & engines)
+        ]
+
+    def turn(self, message: str) -> dict[str, Any]:  # noqa: PLR0911
+        """Interpret one turn without reserving, writing or building anything."""
+        text = message.strip()
+        if not text:
+            raise AssistantClarificationError("What system would you like to build?")
+        lowered = text.lower()
+        with self.lock:
+            if lowered == "/reset":
+                self.session.reset()
+                return {"status": "reset", "message": "Request cleared.", "request": {}}
+            if lowered == "/show":
+                return {
+                    "status": "summary",
+                    "message": self.session.summary(),
+                    "request": dict(self.session.fields),
+                }
+            if lowered == "/limits":
+                return {
+                    "status": "limits",
+                    "message": "Current scientific boundaries",
+                    "request": dict(self.session.fields),
+                    "limitations": self._limits(self.session.fields),
+                }
+            if text.startswith("/"):
+                raise AssistantClarificationError(
+                    f"Unknown command: {text}. Use /show, /limits or /reset."
+                )
+            if lowered.rstrip("!.") in {"hi", "hello", "hey"}:
+                return {
+                    "status": "message",
+                    "message": (
+                        "Hello! Describe the cellulose, chitin or mannan system you want to build."
+                    ),
+                    "request": dict(self.session.fields),
+                }
+            candidate = copy.deepcopy(self.session)
+            notices = candidate.add(text)
+            proposal = self.proposer(
+                candidate.prompt,
+                model=self.model,
+                base_url=self.base_url,
+                allow_remote=False,
+                explicit_fields=candidate.fields,
+                dry_only_confirmed=candidate.dry_only_confirmed,
+                require_buildable=True,
+            )
+            if proposal.questions:
+                self._mark_questions(candidate, proposal.questions)
+                self.session = candidate
+                return {
+                    "status": "questions",
+                    "message": "I need a little more information.",
+                    "questions": list(proposal.questions),
+                    "notices": list(notices),
+                    "request": dict(proposal.request),
+                    "model": proposal.model,
+                }
+            review = review_build_request(proposal.request)
+            if review["status"] != "ok":
+                questions = tuple(str(item["question"]) for item in review.get("requirements", []))
+                self._mark_questions(candidate, questions)
+                self.session = candidate
+                return {
+                    "status": "questions",
+                    "message": "I need a little more information.",
+                    "questions": list(questions),
+                    "notices": list(notices),
+                    "request": dict(review.get("request", proposal.request)),
+                    "model": proposal.model,
+                }
+            self.session = candidate
+            return {
+                "status": "proposal",
+                "message": "The request is ready for your review. Nothing has been built.",
+                "questions": [],
+                "notices": list(notices),
+                "request": dict(review["request"]),
+                "limitations": self._limits(review["request"]),
+                "review": review,
+                "model": proposal.model,
+            }
 
 
 class RequestBodyTooLargeError(ToolError):
@@ -229,7 +375,7 @@ def _page(csrf_token: str) -> str:
   <header class="topbar">
     <a class="brand" href="/" aria-label="CelluloseForge home">
       <span class="brand-mark" aria-hidden="true">CF</span>
-      <span><strong>CelluloseForge</strong><small>Scientific builder</small></span>
+      <strong>CelluloseForge</strong>
     </a>
     <div class="session-state" role="status">
       <span class="status-dot" aria-hidden="true"></span>Secure local session
@@ -245,8 +391,6 @@ def _page(csrf_token: str) -> str:
         <li><span>3</span><div><strong>Build</strong><small>Generate locally</small></div></li>
         <li><span>4</span><div><strong>Inspect</strong><small>View and download</small></div></li>
       </ol>
-      <div class="local-note"><strong>Local by design</strong>
-        <p>Your structures and reports stay on this computer.</p></div>
     </aside>
     <main id="workspace">
       <section class="metrics" aria-label="Installed capability summary">
@@ -257,23 +401,51 @@ def _page(csrf_token: str) -> str:
       </section>
       <section class="hero" aria-labelledby="page-title">
         <div class="hero-copy">
-          <p class="eyebrow">INSTALLED CAPABILITIES</p>
-          <h1 id="page-title">Configure a scientific build.</h1>
-          <p class="lede">Configure cellulose, chitin and mannan systems through one
-          capability-aware scientific workspace.</p>
-          <div class="release-note"><span>Local build</span>
-            Coordinate-only, CHARMM36 and GLYCAM systems can be built after review.</div>
+          <p class="eyebrow">BUILD A STRUCTURE</p>
+          <h1 id="page-title">Create a simulation-ready crystalline carbohydrate structure.</h1>
+          <p class="lede">Choose cellulose, chitin or mannan; select its crystal form
+          and geometry; then choose a force field and simulation engine. CelluloseForge
+          checks the combination before generating files.</p>
+          <figure class="hero-illustration">
+            <img src="/static/assets/celluloseforge-force-fields-banner.png"
+              alt="CelluloseForge overview of crystal geometries, force fields and molecular-dynamics engines"
+              width="1672" height="941">
+          </figure>
         </div>
         <figure class="structure-preview">
           <div class="preview-toolbar"><span>Structure preview</span><span id="viewer-count">No atoms</span></div>
           <div id="viewer-wrap" class="viewer-wrap">
-            <canvas id="structure-canvas" aria-label="Interactive molecular structure viewer"></canvas>
+            <div id="structure-viewer" role="img" aria-label="Interactive molecular structure viewer"></div>
             <div id="empty-preview" class="empty-preview">
               <strong>3D</strong><span>Complete a build to inspect its structure</span>
             </div>
           </div>
-          <figcaption id="viewer-caption">Drag to rotate · scroll to zoom · double-click to reset</figcaption>
+          <figcaption class="viewer-footer"><span id="viewer-caption">Drag to rotate · scroll to zoom · double-click to reset</span>
+            <span class="viewer-actions"><button id="reset-viewer" class="text-action" type="button" hidden>Reset view</button>
+            <a id="download-structure" href="#" download hidden>Download PDB for PyMOL/VMD</a></span></figcaption>
         </figure>
+      </section>
+      <section class="panel assistant-panel" aria-labelledby="assistant-heading">
+        <div class="panel-heading"><div><p class="section-kicker">OPTIONAL LOCAL AI</p>
+          <h2 id="assistant-heading">Describe the build in your own words</h2></div>
+          <span class="core-source">Guarded by CelluloseForge's schema</span></div>
+        <p class="panel-intro">Describe the structure you want in plain language. The local
+          AI helps complete the build options, while CelluloseForge checks every choice.
+          It cannot start a build; you must review and confirm it.</p>
+        <div id="assistant-conversation" class="assistant-conversation" role="log"
+          aria-live="polite" aria-label="Assistant conversation">
+          <div class="assistant-message"><strong>CelluloseForge</strong>
+            <p>Tell me what cellulose, chitin or mannan system you want to build.</p></div>
+        </div>
+        <form id="assistant-form" class="assistant-compose">
+          <label for="assistant-message">Your request</label>
+          <textarea id="assistant-message" rows="3"
+            placeholder="Build a finite cellulose I-beta (110) slab…"></textarea>
+          <div class="form-actions">
+            <button id="assistant-send" class="primary-action" type="submit">Send</button>
+            <button id="assistant-reset" class="secondary-action" type="button">Reset chat</button>
+          </div>
+        </form>
       </section>
       <section class="builder-grid" aria-label="Request configuration and review">
         <form id="build-form" class="panel request-panel" novalidate>
@@ -294,8 +466,9 @@ def _page(csrf_token: str) -> str:
           </fieldset>
           <div id="shape-fields" class="form-grid"></div>
           <details class="advanced-fields">
-            <summary>Position restraints</summary>
-            <p class="field-help">Optional selectors use chain/layer numbers or canonical atom names.</p>
+            <summary>Position restraints (optional)</summary>
+            <p class="field-help">For slabs and fibrils, select chain IDs or transverse-layer IDs.
+              Optionally restrict the selection by canonical atom names, then provide the x, y and z force constants.</p>
             <div id="restraint-fields" class="form-grid"></div>
           </details>
           <div class="form-actions">
@@ -317,8 +490,6 @@ def _page(csrf_token: str) -> str:
               <ul id="review-requirements" class="review-list"></ul></section>
             <section aria-labelledby="normalized-heading"><h3 id="normalized-heading">Normalized request</h3>
               <dl id="normalized-request" class="normalized-grid"></dl></section>
-            <section aria-labelledby="request-limits-heading"><h3 id="request-limits-heading">Evidence and boundaries</h3>
-              <ul id="request-limitations" class="review-list"></ul></section>
             <section id="cli-section" aria-labelledby="cli-heading" hidden>
               <div class="review-section-heading"><h3 id="cli-heading">Equivalent CLI command</h3>
                 <button id="copy-command" class="text-action" type="button">Copy</button></div>
@@ -357,7 +528,7 @@ def _page(csrf_token: str) -> str:
             <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
               <tbody id="job-files"></tbody></table></div></section>
           <section aria-labelledby="log-heading"><div class="review-section-heading">
-            <h3 id="log-heading">Bounded build log</h3>
+            <h3 id="log-heading">Build log</h3>
             <button id="refresh-job" class="text-action" type="button">Refresh</button></div>
             <pre id="job-log" class="job-log" tabindex="0">Waiting for the builder…</pre></section>
         </div>
@@ -374,22 +545,13 @@ def _page(csrf_token: str) -> str:
             <select id="polymer-filter"><option value="all">All polymers</option></select>
           </label>
         </div>
-        <p class="panel-intro">Only combinations reported by the installed core are shown.
-        This page keeps no separate compatibility table.</p>
-        <p id="capability-status" class="result-status" role="status" aria-live="polite"></p>
         <div id="capabilities" class="capability-grid">
           <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
         </div>
       </section>
-      <section class="panel limitations-panel" aria-labelledby="limitations-heading">
-        <div class="panel-heading"><div><p class="section-kicker">SCIENTIFIC BOUNDARIES</p>
-          <h2 id="limitations-heading">Know before you build</h2></div></div>
-        <div id="limitations" class="limitations-list" role="status" aria-live="polite">
-          <div class="skeleton short"></div>
-        </div>
-      </section>
     </main>
   </div>
+  <script src="/static/vendor/ngl.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>"""
@@ -412,11 +574,23 @@ button, select, input { font: inherit; }
 .brand { color: inherit; display: flex; gap: .75rem; align-items: center; text-decoration: none; }
 .brand-mark { width: 38px; height: 38px; border: 1px solid #3c516d; border-radius: 11px;
   display: grid; place-items: center; color: var(--accent); font-size: .78rem; font-weight: 900; }
-.brand strong, .brand small { display: block; }
-.brand small { color: var(--muted); font-size: .72rem; margin-top: .1rem; }
+.brand strong { display: block; }
 .session-state { border: 1px solid var(--line); background: #0d1521; border-radius: 99px;
   padding: .55rem .8rem; color: #bdc8d8; font-size: .8rem; display: flex;
   align-items: center; gap: .5rem; }
+.assistant-panel { margin-bottom: 1rem; }
+.assistant-conversation { display: grid; gap: .65rem; max-height: 24rem; overflow: auto;
+  padding: .75rem; border: 1px solid var(--line); border-radius: .75rem; background: #0b121d; }
+.assistant-message { max-width: 88%; padding: .7rem .85rem; border-radius: .75rem;
+  background: var(--panel-2); border: 1px solid var(--line); }
+.assistant-message.user { justify-self: end; background: #112a2a; border-color: #28564e; }
+.assistant-message p { margin: .25rem 0 0; white-space: pre-wrap; }
+.assistant-message ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+.assistant-compose { margin-top: .8rem; }
+.assistant-compose label { display: block; color: var(--muted); font-size: .8rem; font-weight: 700; }
+.assistant-compose textarea { width: 100%; margin-top: .35rem; resize: vertical; min-height: 5rem;
+  border: 1px solid var(--line); border-radius: .65rem; background: #0b121d; color: var(--ink);
+  padding: .75rem; font: inherit; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 0 4px rgba(99, 230, 190, .1); }
 .app-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr);
@@ -438,24 +612,19 @@ button, select, input { font: inherit; }
 .workflow li.active { color: var(--ink); }
 .workflow li.active > span { background: var(--accent); color: #06130f;
   border-color: var(--accent); }
-.local-note { margin-top: 2rem; border: 1px solid #254639; background: #0c1a16;
-  border-radius: 14px; padding: 1rem; color: #b9e8d8; }
-.local-note strong { font-size: .82rem; }
-.local-note p { color: #7eaa9a; font-size: .76rem; line-height: 1.5; margin: .4rem 0 0; }
 main { width: min(1280px, calc(100% - 3rem)); margin: 0 auto; padding: 3rem 0 6rem; }
 .hero { display: grid; grid-template-columns: 1.15fr .85fr; gap: 2rem; align-items: stretch; }
 .hero-copy { padding: 2rem 0; }
 .eyebrow { color: var(--accent); margin-bottom: 1.25rem; }
-h1 { font-size: clamp(2.75rem, 5.7vw, 5.6rem); line-height: .94;
-  letter-spacing: -.055em; margin: 0; max-width: 900px; }
+h1 { font-size: clamp(2.2rem, 3.4vw, 3.5rem); line-height: 1.04;
+  letter-spacing: -.04em; margin: 0; max-width: 900px; }
 h1 span { color: #8190a6; }
 .lede { color: #aab6c8; font-size: clamp(1rem, 1.6vw, 1.25rem); line-height: 1.6;
   max-width: 670px; margin: 1.5rem 0; }
-.release-note { display: inline-flex; gap: .7rem; align-items: center; color: #9daabe;
-  font-size: .82rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-.release-note span { background: #1c3043; color: #91caff; border-radius: 99px;
-  padding: .3rem .55rem; font-weight: 750; text-transform: uppercase;
-  letter-spacing: .07em; font-size: .66rem; }
+.hero-illustration { margin: 1.5rem 0 0; max-width: 670px; overflow: hidden;
+  border: 1px solid #30425b; border-radius: 18px; background: #0c1421;
+  box-shadow: 0 22px 55px rgba(0, 0, 0, .28); }
+.hero-illustration img { display: block; width: 100%; height: auto; }
 .structure-preview { min-height: 380px; border: 1px solid #30425b; background: #0c1421;
   border-radius: 24px; overflow: hidden; display: flex; flex-direction: column;
   position: relative; margin: 0; }
@@ -464,17 +633,21 @@ h1 span { color: #8190a6; }
 .preview-toolbar span:last-child { color: #9aa9bd; }
 .viewer-wrap { flex: 1; min-height: 290px; position: relative; overflow: hidden;
   background: radial-gradient(circle at 50% 45%, #17263a 0, #0b1320 72%); touch-action: none; }
-#structure-canvas { width: 100%; height: 100%; min-height: 290px; display: block; cursor: grab; }
-#structure-canvas:active { cursor: grabbing; }
+#structure-viewer { width: 100%; height: 100%; min-height: 290px; display: block; }
 .empty-preview { position: absolute; inset: 0; display: grid; place-content: center;
   text-align: center; gap: .6rem; color: #9aa9bd; background-image:
   linear-gradient(rgba(110,168,254,.05) 1px, transparent 1px),
   linear-gradient(90deg, rgba(110,168,254,.05) 1px, transparent 1px);
-  background-size: 28px 28px; }
+  background-size: 28px 28px; pointer-events: none; }
+.empty-preview[hidden] { display: none; }
 .empty-preview strong { font-size: 2rem; color: #6ea8fe; }
 .empty-preview span { font-size: .8rem; }
 .structure-preview figcaption { color: #9aa9bd; font-size: .75rem; padding: .9rem 1.1rem;
   margin: 0; border-top: 1px solid #223249; }
+.viewer-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.viewer-actions { display: flex; align-items: center; gap: .8rem; white-space: nowrap; }
+.viewer-actions a, .text-action { color: #9fc0ff; font: inherit; }
+.text-action { border: 0; padding: 0; background: transparent; cursor: pointer; }
 .metrics { margin: 2.25rem 0; display: grid; grid-template-columns: repeat(4, 1fr);
   border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: #0d1521; }
 .metrics div { padding: 1.1rem 1.25rem; border-right: 1px solid var(--line); }
@@ -527,6 +700,7 @@ button { font: inherit; }
 .link-action { display: inline-block; text-decoration: none; }
 .review-empty { min-height: 220px; display: grid; place-content: center; text-align: center;
   color: #8291a6; }
+.review-empty[hidden] { display: none; }
 .review-empty strong { color: #d5ddea; font-size: 1.05rem; }
 .review-empty p { max-width: 330px; line-height: 1.5; }
 .review-message { border-left: 3px solid #547495; padding: .75rem .9rem; background: #111d2c;
@@ -592,20 +766,9 @@ td code { color: #9dc8ff; font-size: .66rem; }
 .capability-card dt { color: #9aa9bd; font-size: .68rem; text-transform: uppercase;
   letter-spacing: .08em; }
 .capability-card dd { margin: .25rem 0 0; color: #b7c1d0; font-size: .78rem; line-height: 1.45; }
-.capability-limits { margin: .9rem 0 0; padding: .75rem 0 0 1rem;
-  border-top: 1px solid #29394f; color: #9ba9bc; font-size: .74rem; line-height: 1.45; }
-.capability-limits a { color: #91caff; text-decoration-thickness: 1px; }
 .result-status { min-height: 1.2rem; color: #b7c1d0; font-size: .8rem; }
-.limitations-list { display: grid; gap: .7rem; margin-top: 1.25rem; }
-.limit { display: grid; grid-template-columns: 36px 1fr; gap: .8rem; padding: 1rem;
-  border: 1px solid #29394f; background: #121c2b; border-radius: 14px; }
-.limit-icon { width: 32px; height: 32px; border-radius: 9px; background: #2c2616;
-  color: #f5c96b; display: grid; place-items: center; font-weight: 850; }
-.limit code { color: #f5c96b; background: transparent; font-size: .72rem; }
-.limit p { color: #9ba9bc; margin: .35rem 0 0; line-height: 1.5; font-size: .84rem; }
 .skeleton { min-height: 150px; border-radius: 15px; background: #182334;
   animation: pulse 1.5s infinite alternate; }
-.skeleton.short { min-height: 72px; }
 .error { color: #ff8c98; font-weight: 700; }
 @keyframes pulse { to { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
@@ -619,7 +782,7 @@ td code { color: #9dc8ff; font-size: .66rem; }
 @media (max-width: 620px) {
   .topbar { padding: 0 1rem; } .session-state { font-size: 0; padding: .7rem; }
   main { width: min(100% - 1.25rem, 1280px); padding-top: 1.5rem; }
-  .hero-copy { padding-top: .5rem; } h1 { font-size: 2.7rem; }
+  .hero-copy { padding-top: .5rem; } h1 { font-size: 2.15rem; }
   .metrics { grid-template-columns: repeat(2, 1fr); }
   .metrics div:nth-child(2) { border-right: 0; }
   .metrics div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
@@ -638,7 +801,7 @@ const node = (tag, className, text) => {
   if (text !== undefined) element.textContent = text;
   return element;
 };
-const list = (values, empty = 'Coordinate only') => values?.length ? values.join(' · ') : empty;
+const list = (values, empty = 'None') => values?.length ? values.join(' · ') : empty;
 let forceFieldLabels = {};
 let engineLabels = {};
 const engineList = (row) => {
@@ -681,77 +844,47 @@ const formatBytes = (bytes) => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 };
-const viewer = {atoms: [], rx: -.35, ry: .55, zoom: 1, dragging: false, x: 0, y: 0};
-const atomColours = {C: '#8fa1b7', O: '#f06767', N: '#5f8ff5', H: '#e8edf4', S: '#e5c14d', P: '#e6924f'};
-const parsePDB = (text) => {
-  const atoms = [];
-  text.split(/\r?\n/).forEach((line) => {
-    if (!line.startsWith('ATOM  ') && !line.startsWith('HETATM')) return;
-    const x = Number(line.slice(30, 38)); const y = Number(line.slice(38, 46));
-    const z = Number(line.slice(46, 54));
-    if (![x, y, z].every(Number.isFinite)) return;
-    const named = line.slice(76, 78).trim() || line.slice(12, 16).trim().replace(/^[0-9]+/, '');
-    atoms.push({x, y, z, element: (named[0] || 'C').toUpperCase()});
+let molecularStage = null;
+let molecularComponent = null;
+let viewerResizeObserver = null;
+const ensureViewer = () => {
+  if (molecularStage) return molecularStage;
+  if (!window.NGL || !window.WebGLRenderingContext) {
+    throw new Error('Interactive 3D viewing is unavailable in this browser. Download the PDB for PyMOL or VMD.');
+  }
+  molecularStage = new NGL.Stage('structure-viewer', {
+    backgroundColor: '#0b1320', cameraType: 'orthographic', quality: 'medium'
   });
-  if (!atoms.length) throw new Error('The coordinate file contains no readable PDB atoms.');
-  const centre = atoms.reduce((sum, atom) => [sum[0] + atom.x, sum[1] + atom.y, sum[2] + atom.z], [0, 0, 0])
-    .map((value) => value / atoms.length);
-  atoms.forEach((atom) => { atom.x -= centre[0]; atom.y -= centre[1]; atom.z -= centre[2]; });
-  return atoms;
+  viewerResizeObserver = new ResizeObserver(() => molecularStage.handleResize());
+  viewerResizeObserver.observe(document.getElementById('viewer-wrap'));
+  return molecularStage;
 };
-const drawStructure = () => {
-  const canvas = document.getElementById('structure-canvas');
-  const bounds = canvas.getBoundingClientRect();
-  const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.floor(bounds.width * ratio));
-  canvas.height = Math.max(1, Math.floor(bounds.height * ratio));
-  const context = canvas.getContext('2d'); context.scale(ratio, ratio);
-  context.clearRect(0, 0, bounds.width, bounds.height);
-  if (!viewer.atoms.length) return;
-  const cx = Math.cos(viewer.rx); const sx = Math.sin(viewer.rx);
-  const cy = Math.cos(viewer.ry); const sy = Math.sin(viewer.ry);
-  const rotated = viewer.atoms.map((atom) => {
-    const x1 = atom.x * cy + atom.z * sy; const z1 = -atom.x * sy + atom.z * cy;
-    return {x: x1, y: atom.y * cx - z1 * sx, z: atom.y * sx + z1 * cx, element: atom.element};
-  });
-  const extent = Math.max(1, ...rotated.flatMap((atom) => [Math.abs(atom.x), Math.abs(atom.y)]));
-  const scale = .43 * Math.min(bounds.width, bounds.height) / extent * viewer.zoom;
-  const stride = Math.max(1, Math.ceil(rotated.length / 12000));
-  rotated.filter((_atom, index) => index % stride === 0).sort((a, b) => a.z - b.z).forEach((atom) => {
-    const depth = Math.max(.65, Math.min(1.35, 1 + atom.z / (extent * 8)));
-    context.beginPath(); context.arc(bounds.width / 2 + atom.x * scale,
-      bounds.height / 2 - atom.y * scale, Math.max(1.2, 2.6 * depth), 0, Math.PI * 2);
-    context.fillStyle = atomColours[atom.element] || '#b58ae8'; context.globalAlpha = .9;
-    context.fill();
-  });
-  context.globalAlpha = 1;
-};
-const resetViewer = () => { viewer.rx = -.35; viewer.ry = .55; viewer.zoom = 1; drawStructure(); };
+const resetViewer = () => { if (molecularStage) molecularStage.autoView(250); };
 const loadStructure = async (buildId) => {
   const response = await fetch(`/api/v1/builds/${buildId}/structure`);
   if (!response.ok) throw new Error('No browser-viewable PDB is available for this build.');
-  viewer.atoms = parsePDB(await response.text()); resetViewer();
+  const text = await response.text();
+  const atomCount = text.split(/\r?\n/).filter((line) => line.startsWith('ATOM  ') || line.startsWith('HETATM')).length;
+  if (!atomCount) throw new Error('The coordinate file contains no readable PDB atoms.');
+  const stage = ensureViewer();
+  stage.removeAllComponents();
+  molecularComponent = await stage.loadFile(new File([text], 'structure.pdb', {type: 'chemical/x-pdb'}), {useWorker: false});
+  if (atomCount <= 30000) molecularComponent.addRepresentation('ball+stick', {multipleBond: 'symmetric'});
+  else if (atomCount <= 200000) molecularComponent.addRepresentation('licorice', {radiusScale: .45, quality: 'low'});
+  else molecularComponent.addRepresentation('point', {pointSize: 1.5});
+  if (molecularComponent.structure && molecularComponent.structure.unitcell) {
+    molecularComponent.addRepresentation('unitcell');
+  }
+  molecularComponent.autoView(0);
   document.getElementById('empty-preview').hidden = true;
-  document.getElementById('viewer-count').textContent = `${viewer.atoms.length.toLocaleString()} atoms`;
+  document.getElementById('viewer-count').textContent = `${atomCount.toLocaleString()} atoms`;
   document.getElementById('viewer-caption').textContent = 'Drag to rotate · scroll to zoom · double-click to reset';
+  const reset = document.getElementById('reset-viewer'); reset.hidden = false;
+  const download = document.getElementById('download-structure');
+  download.href = `/api/v1/builds/${buildId}/structure`; download.hidden = false;
 };
-const canvas = document.getElementById('structure-canvas');
-canvas.addEventListener('pointerdown', (event) => {
-  viewer.dragging = true; viewer.x = event.clientX; viewer.y = event.clientY;
-  canvas.setPointerCapture(event.pointerId);
-});
-canvas.addEventListener('pointermove', (event) => {
-  if (!viewer.dragging) return;
-  viewer.ry += (event.clientX - viewer.x) * .01; viewer.rx += (event.clientY - viewer.y) * .01;
-  viewer.x = event.clientX; viewer.y = event.clientY; drawStructure();
-});
-canvas.addEventListener('pointerup', () => { viewer.dragging = false; });
-canvas.addEventListener('wheel', (event) => {
-  event.preventDefault(); viewer.zoom = Math.max(.25, Math.min(6, viewer.zoom * Math.exp(-event.deltaY * .001)));
-  drawStructure();
-}, {passive: false});
-canvas.addEventListener('dblclick', resetViewer);
-window.addEventListener('resize', drawStructure);
+document.getElementById('reset-viewer').addEventListener('click', resetViewer);
+document.getElementById('structure-viewer').addEventListener('dblclick', resetViewer);
 const renderCapabilities = (polymer = 'all') => {
   const target = document.getElementById('capabilities');
   target.replaceChildren();
@@ -774,21 +907,8 @@ const renderCapabilities = (polymer = 'all') => {
       details.append(group);
     }
     card.append(details);
-    if (row.limitations?.length) {
-      const boundaries = node('ul', 'capability-limits');
-      row.limitations.forEach((item) => {
-        const entry = node('li');
-        const link = node('a', '', item.code);
-        link.href = `#limit-${item.code}`;
-        link.title = item.summary;
-        entry.append(link);
-        boundaries.append(entry);
-      });
-      card.append(boundaries);
-    }
     target.append(card);
   });
-  document.getElementById('capability-status').textContent = `${rows.length} workflows shown`;
 };
 const receiveCapabilities = (payload) => {
   capabilityRows = payload.rows || [];
@@ -845,7 +965,11 @@ const makeField = (name) => {
     }
     if (specification.type === 'array') {
       control.type = 'text';
-      control.placeholder = name === 'restrain_atom_names' ? 'C1, C2, O5' : 'e.g. 1 1 0';
+      const placeholders = {
+        cells: 'e.g. 2 2 2', face: 'e.g. 1 1 0', fibril_profile: 'e.g. 2 3 2',
+        restrain_atom_names: 'C1, C2, O5', restraint_force: 'e.g. 1000 1000 1000'
+      };
+      control.placeholder = placeholders[name] || 'e.g. 1 2 3';
       control.dataset.list = specification.items?.type || 'string';
     }
   }
@@ -900,7 +1024,7 @@ const updateEngines = () => {
     label.append(input, document.createTextNode(engineLabels[engine] || engine));
     target.append(label);
   });
-  if (!target.children.length) target.append(node('span', 'field-help', 'Coordinate-only output'));
+  if (!target.children.length) target.append(node('span', 'field-help', 'None'));
 };
 
 const updateChainBoundaries = () => {
@@ -940,10 +1064,15 @@ const initializeForm = () => {
 };
 
 const parseList = (value, type) => {
-  const parts = value.trim().split(/[\s,x]+/).filter(Boolean);
+  // Numbers may be written 2x2x2; names are split only on spaces and commas.
+  const numeric = type === 'integer' || type === 'number';
+  const parts = value.trim().split(numeric ? /[\s,x]+/ : /[\s,]+/).filter(Boolean);
   if (type === 'integer' || type === 'number') {
-    const numbers = parts.map(type === 'integer' ? (item) => Number.parseInt(item, 10) : Number);
+    const numbers = parts.map(Number);
     if (numbers.some((item) => !Number.isFinite(item))) throw new Error('Numeric values must be finite.');
+    if (type === 'integer' && numbers.some((item) => !Number.isInteger(item))) {
+      throw new Error('Whole numbers are required here.');
+    }
     return numbers;
   }
   return parts;
@@ -965,6 +1094,80 @@ const collectRequest = () => {
     .map((control) => control.value);
   if (engines.length) request.engines = engines;
   return request;
+};
+
+const appendAssistantMessage = (speaker, text, questions = []) => {
+  const conversation = document.getElementById('assistant-conversation');
+  const message = node('div', `assistant-message${speaker === 'You' ? ' user' : ''}`);
+  message.append(node('strong', '', speaker), node('p', '', text));
+  if (questions.length) {
+    const listElement = node('ul');
+    questions.forEach((question) => listElement.append(node('li', '', question)));
+    message.append(listElement);
+  }
+  conversation.append(message);
+  conversation.scrollTop = conversation.scrollHeight;
+};
+
+const applyAssistantRequest = (request) => {
+  const polymer = document.getElementById('field-polymer');
+  if (request.polymer) polymer.value = request.polymer;
+  updateAllomorphs(); updateShapes();
+  if (request.allomorph) document.getElementById('field-allomorph').value = request.allomorph;
+  if (request.shape) document.getElementById('field-shape').value = request.shape;
+  renderShapeFields(); updateForceFields();
+  if (request.force_field) document.getElementById('field-force-field').value = request.force_field;
+  updateEngines(); updateChainBoundaries();
+  Object.entries(request).forEach(([name, value]) => {
+    const control = document.querySelector(`[data-field="${name}"]`);
+    if (control && name !== 'polymer' && name !== 'allomorph' && name !== 'shape'
+        && name !== 'force_field') {
+      control.value = Array.isArray(value) ? value.join(' ') : String(value);
+    }
+  });
+  const engines = new Set(request.engines || []);
+  document.querySelectorAll('#engine-fields input').forEach((control) => {
+    control.checked = engines.has(control.value);
+  });
+};
+
+const sendAssistantTurn = async (event) => {
+  event.preventDefault();
+  const input = document.getElementById('assistant-message');
+  const text = input.value.trim();
+  if (!text) return;
+  appendAssistantMessage('You', text);
+  input.value = '';
+  const button = document.getElementById('assistant-send');
+  button.disabled = true; button.textContent = 'Thinking…';
+  try {
+    const response = await fetch('/api/v1/assistant/turn', {
+      method: 'POST', headers: mutationHeaders(), body: JSON.stringify({message: text})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.message || 'The request was refused.');
+    appendAssistantMessage('CelluloseForge', payload.message || 'Request updated.', payload.questions || []);
+    if (payload.request && Object.keys(payload.request).length) applyAssistantRequest(payload.request);
+    if (payload.status === 'proposal' && payload.review) renderReview(payload.review, true);
+  } catch (error) {
+    appendAssistantMessage('CelluloseForge', String(error));
+  } finally {
+    button.disabled = false; button.textContent = 'Send'; input.focus();
+  }
+};
+
+const resetAssistant = async () => {
+  try {
+    await requestJSON('/api/v1/assistant/turn', {
+      method: 'POST', headers: mutationHeaders(), body: JSON.stringify({message: '/reset'})
+    });
+    const conversation = document.getElementById('assistant-conversation');
+    conversation.replaceChildren();
+    appendAssistantMessage('CelluloseForge', 'Request cleared. What would you like to build?');
+    document.getElementById('build-form').reset();
+  } catch (error) {
+    appendAssistantMessage('CelluloseForge', String(error));
+  }
 };
 
 const appendDefinition = (target, name, value) => {
@@ -995,16 +1198,6 @@ const renderReview = (payload, responseOk = true) => {
   normalized.replaceChildren();
   Object.entries(payload.request || {}).forEach(([name, value]) => appendDefinition(normalized, name, value));
   normalized.parentElement.hidden = !payload.request;
-  const limits = document.getElementById('request-limitations');
-  limits.replaceChildren();
-  (payload.limitations || []).forEach((item) => {
-    const entry = node('li');
-    const link = node('a', '', item.code);
-    link.href = `#limit-${item.code}`;
-    entry.append(link, document.createTextNode(` — ${item.summary}`));
-    limits.append(entry);
-  });
-  limits.parentElement.hidden = !(payload.limitations || []).length;
   const cli = document.getElementById('cli-section');
   cli.hidden = !payload.cli;
   if (payload.cli) {
@@ -1198,30 +1391,14 @@ const deleteBuild = async () => {
   setWorkflowStep(1);
   document.getElementById('review-message').textContent = 'The local build was deleted. The reviewed request can be built again.';
 };
-const receiveLimitations = (payload) => {
-  const target = document.getElementById('limitations');
-  target.replaceChildren();
-  (payload.limits || []).forEach((item) => {
-    const entry = node('article', 'limit');
-    entry.id = `limit-${item.code}`;
-    entry.append(node('span', 'limit-icon', '!'));
-    const copy = node('div');
-    copy.append(node('code', '', item.code), node('p', '', item.summary));
-    entry.append(copy);
-    target.append(entry);
-  });
-};
-const load = async (path, id) => {
+const loadCapabilities = async () => {
+  const path = '/api/v1/capabilities';
   const response = await fetch(path);
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
   const payload = await response.json();
-  if (id === 'capabilities') receiveCapabilities(payload);
-  else receiveLimitations(payload);
+  receiveCapabilities(payload);
 };
-Promise.all([
-  load('/api/v1/capabilities', 'capabilities'),
-  load('/api/v1/limitations', 'limitations')
-]).catch((error) => {
+loadCapabilities().catch((error) => {
   const target = document.getElementById('capabilities');
   target.textContent = String(error);
   target.classList.add('error');
@@ -1241,6 +1418,8 @@ document.getElementById('field-shape').addEventListener('change', () => {
 document.getElementById('field-force-field').addEventListener('change', () => {
   updateEngines(); updateChainBoundaries();
 });
+document.getElementById('assistant-form').addEventListener('submit', sendAssistantTurn);
+document.getElementById('assistant-reset').addEventListener('click', resetAssistant);
 document.getElementById('build-form').addEventListener('submit', checkRequest);
 document.getElementById('build-form').addEventListener('input', () => {
   if (!reviewedRequest) return;
@@ -1295,12 +1474,15 @@ document.getElementById('copy-command').addEventListener('click', async () => {
 """
 
 
-def create_app(  # noqa: PLR0915
+def create_app(  # noqa: PLR0913, PLR0915
     config: ServerConfig,
     *,
     port: int = DEFAULT_GUI_PORT,
     security: WebSecurity | None = None,
     jobs: BuildJobs | None = None,
+    assistant_model: str = DEFAULT_MODEL,
+    ollama_url: str = DEFAULT_OLLAMA_URL,
+    assistant_proposer: AssistantProposer = propose_with_ollama,
 ) -> Any:
     """Create the authenticated, loopback-only web application.
 
@@ -1327,6 +1509,11 @@ def create_app(  # noqa: PLR0915
     # nothing: a launch that is only browsed leaves no workspace behind.
     app.state.jobs = jobs if jobs is not None else BuildJobs(config)
     app.state.security = session
+    app.state.assistant = WebAssistant(
+        model=assistant_model,
+        base_url=ollama_url,
+        proposer=assistant_proposer,
+    )
 
     @app.middleware("http")  # type: ignore[untyped-decorator]
     async def protect(request: Any, call_next: Any) -> Any:  # noqa: PLR0911
@@ -1436,6 +1623,16 @@ def create_app(  # noqa: PLR0915
     async def javascript() -> Any:
         return html_response(_JS, media_type="text/javascript")
 
+    @app.get("/static/vendor/ngl.js")  # type: ignore[untyped-decorator]
+    async def ngl_javascript() -> Any:
+        """Serve the pinned offline molecular viewer inside the authenticated session."""
+        return runtime.file(path=NGL_ASSET, media_type="text/javascript")
+
+    @app.get(f"/static/assets/{HERO_IMAGE_NAME}")  # type: ignore[untyped-decorator]
+    async def hero_image() -> Any:
+        """Serve the README illustration inside the authenticated local session."""
+        return runtime.file(path=HERO_IMAGE_ASSET, media_type="image/png")
+
     @app.get("/api/v1/health")  # type: ignore[untyped-decorator]
     async def health() -> dict[str, Any]:
         return {"status": "ok", "version": __version__, "schema_version": 1}
@@ -1492,6 +1689,47 @@ def create_app(  # noqa: PLR0915
 
     validate_request.__annotations__["request"] = runtime.request
     app.post("/api/v1/requests/validate")(validate_request)
+
+    async def assistant_turn(request: Any) -> Any:
+        """Interpret natural language into the same deterministic review payload."""
+        try:
+            body = await read_body(request)
+            if set(body) != {"message"} or not isinstance(body["message"], str):
+                raise ToolError(
+                    "refused",
+                    "assistant requests must contain only one string field named message",
+                )
+            return await asyncio.to_thread(app.state.assistant.turn, body["message"])
+        except ValueError as error:
+            return json_response({"status": "refused", "message": str(error)}, status_code=400)
+        except AssistantClarificationError as error:
+            return {
+                "status": "questions",
+                "message": "I need a little more information.",
+                "questions": [str(error)],
+                "request": dict(app.state.assistant.session.fields),
+            }
+        except AssistantScopeError as error:
+            return json_response(
+                {
+                    "status": "refused",
+                    "message": f"That request is outside the supported scope: {error}",
+                },
+                status_code=422,
+            )
+        except AssistantError as error:
+            return json_response(
+                {
+                    "status": "refused",
+                    "message": f"I could not safely interpret that request: {error}",
+                },
+                status_code=422,
+            )
+        except ToolError as error:
+            return refused(error)
+
+    assistant_turn.__annotations__["request"] = runtime.request
+    app.post("/api/v1/assistant/turn")(assistant_turn)
 
     async def create_build(request: Any) -> Any:
         """Approve one reviewed request and start its isolated build."""
@@ -1592,6 +1830,8 @@ def run_gui(
     *,
     port: int = DEFAULT_GUI_PORT,
     open_browser: bool = True,
+    assistant_model: str = DEFAULT_MODEL,
+    ollama_url: str = DEFAULT_OLLAMA_URL,
 ) -> int:
     """Start the loopback-only GUI server."""
     uvicorn = _require_web().uvicorn
@@ -1605,7 +1845,13 @@ def run_gui(
         listener.close()
         raise RuntimeError(f"cannot bind the local GUI to 127.0.0.1:{port}: {error}") from error
     security = WebSecurity(port=port)
-    app = create_app(config, port=port, security=security)
+    app = create_app(
+        config,
+        port=port,
+        security=security,
+        assistant_model=assistant_model,
+        ollama_url=ollama_url,
+    )
     server = uvicorn.Server(uvicorn.Config(app, access_log=False))
     print(f"CelluloseForge GUI: {security.bootstrap_url}")
     if open_browser:

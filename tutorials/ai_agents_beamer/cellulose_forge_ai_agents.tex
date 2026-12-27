@@ -179,6 +179,7 @@ cellulose-forge-mcp --help
     Codex or Claude Code in VS Code, a desktop app, or the terminal & Open the repository and ask the agent directly & Optional \\
     GitHub Copilot in VS Code & Connect the MCP server & Yes, for typed tools \\
     Free local AI with Ollama & Run \texttt{cellulose-forge chat} & No \\
+    Local browser interface & Run \texttt{cellulose-forge gui} & No \\
     No AI & Run the normal CLI & No \\
     \bottomrule
   \end{tabular}
@@ -346,7 +347,61 @@ cellulose-forge limitations --force-field charmm-drude
   \end{block}
 \end{frame}
 
-\begin{frame}[fragile]{Step 3, Path 4: normal CLI}
+\begin{frame}[fragile]{Step 3, Path 4: local web interface}
+  \begin{lstlisting}[style=shell]
+# Install the browser interface
+python -m pip install "cellulose-forge[web]"
+
+# Launch it on this computer
+cellulose-forge gui \
+  --workspace ~/cellulose-forge-web-builds
+  \end{lstlisting}
+  \begin{block}{What opens in the browser}
+    Select the crystal system, geometry, force field, engine, and optional restraints.
+    Review the normalized request before confirming the build.
+  \end{block}
+  \small The interface runs on \texttt{127.0.0.1}; the terminal prints a one-time link
+  and normally opens it in your default browser.
+\end{frame}
+
+\begin{frame}{Step 3, Path 4: review and visualize}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Before the build}
+        \begin{itemize}
+          \item Complete the capability-aware form.
+          \item Check the normalized request and CLI preview.
+          \item Confirm the reviewed request.
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{After the build}
+        \begin{itemize}
+          \item Read the build log and report.
+          \item Rotate and zoom the molecular structure.
+          \item Download the verified ZIP or PDB for PyMOL/VMD.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{0.25cm}
+  \begin{block}{Optional local assistant}
+    Add \texttt{--assistant-model qwen3:8b} to propose form values through Ollama.
+    The ordinary review and confirmation controls still govern the build.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Step 3, Path 4: the local GUI}
+  \centering
+  \includegraphics[width=0.91\textwidth,height=0.77\textheight,keepaspectratio]{gui-snapshot.png}
+  \vspace{0.08cm}
+
+  \scriptsize The browser opens with the workflow steps, installed capability counts,
+  guided request form, and molecular structure preview.
+\end{frame}
+
+\begin{frame}[fragile]{Step 3, Path 5: normal CLI}
   \begin{lstlisting}[style=shell]
 cellulose-forge build \
   --polymer cellulose \
@@ -417,7 +472,7 @@ cat build_report.json
     \item Choose the interface.
     \item Describe the system.
     \item Review the validated request.
-    \item Type \texttt{yes} in local chat, execute the reviewed CLI command, or approve the MCP tool call.
+    \item Confirm in the GUI, type \texttt{yes} in local chat, execute the reviewed CLI command, or approve the MCP tool call.
     \item Inspect \texttt{build\_report.json}.
   \end{enumerate}
   \vspace{0.4cm}
@@ -433,6 +488,7 @@ cat build_report.json
     \item Main documentation: \texttt{README.md}
     \item Local chat guide: \texttt{docs/assistant.md}
     \item MCP guide: \texttt{docs/mcp.md}
+    \item Local GUI guide: \texttt{docs/gui.md}
     \item Validation protocols: \texttt{validation/}
     \item Validation results: \texttt{validation/results/}
     \item Every generated system: \texttt{build\_report.json}

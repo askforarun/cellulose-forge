@@ -589,12 +589,12 @@ def test_values_the_builder_ignores_are_refused_by_default_only() -> None:
         ),
         pytest.param(
             {**SLAB, "force_field": "charmm-drude", "padding_longitudinal": 12},
-            {"drude_scope", "stability_untested"},
+            {"drude_scope", "polarizable_stability_scope"},
             id="drude",
         ),
         pytest.param(
             {**FIBRIL, "force_field": "amoeba", "padding_longitudinal": 12},
-            {"amoeba_scope", "stability_untested"},
+            {"amoeba_scope", "polarizable_stability_scope"},
             id="amoeba",
         ),
     ],

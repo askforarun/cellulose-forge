@@ -25,8 +25,8 @@ Selected CLI refusals begin with a stable code in square brackets. MCP returns t
 | `inputs_not_production` | all builds | CelluloseForge writes structures, topologies and starting run inputs. It does not run production MD, and the generated run inputs are starting points, not protocols. |
 | `launch_configuration` | all builds | Executables and external parameter locations are launch configuration. An agent cannot set them through tool arguments and must not guess paths. |
 | `lattice_benchmark_scope` | cellulose, charmm36, glycam, openff, opls-aa, opls-aa-sei | The only accuracy-related benchmark is the anhydrous I-beta bulk lattice. It does not validate hydration, mechanics, other allomorphs, slabs or fibrils, and its per-replica data are not distributed. |
-| `benchmark_stability_scope` | charmm36, glycam, openff, opls-aa, opls-aa-sei | Long-time stability is not validated beyond the scoped anhydrous I-beta bulk benchmark; engine smoke and regression runs for other systems are short. |
-| `stability_untested` | amoeba, charmm-drude | Production-length stability is not established; only short engine smoke or regression runs have been performed. |
+| `benchmark_stability_scope` | charmm36, glycam, openff, opls-aa, opls-aa-sei | Stability was evaluated in the anhydrous I-beta bulk benchmark. Results apply to the tested systems and protocols; other geometries and allomorphs have shorter engine and regression coverage. |
+| `polarizable_stability_scope` | amoeba, charmm-drude | CHARMM Drude stability was evaluated for the documented hydrated cellulose slab and protocols. AMOEBA validation used static cellulose-water cluster energies and does not establish molecular-dynamics stability. |
 | `unit_cell_coordinate_only` | unit-cell | A single unit cell is coordinate-only. Use a periodic bulk crystal for force-field output. |
 | `mannan_coordinate_only` | mannan | Mannan I is coordinate-only: unit cell, bulk and crystal, with no force field. |
 | `chitin_scope` | chitin | Chitin has no fibril builder and no OPLS, CHARMM Drude or AMOEBA output. |

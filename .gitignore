@@ -82,3 +82,6 @@ cluster/apptainer/charmm36-feb2026_cgenff-5.0.ff/
 cluster/apptainer/*.sif
 cluster/apptainer/logs/
 cluster/apptainer/results/
+
+# Local web-interface workspaces created while testing from the repository root.
+/gui-builds/

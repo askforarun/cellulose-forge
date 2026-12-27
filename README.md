@@ -11,6 +11,7 @@
 [![Cross-engine agreement](https://img.shields.io/badge/cross--engine%20agreement-%E2%89%A41e--6%20per%20term-brightgreen)](#-cross-engine-validation-one-model-one-energy)
 
 [Quick start](#quick-start) ·
+[Local GUI](#local-web-interface) ·
 [AI-agent tutorial PDF](tutorials/ai_agents_beamer/cellulose_forge_ai_agents.pdf) ·
 [Run Jupyter tutorial in Colab](https://colab.research.google.com/github/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb) ·
 [Cross-engine validation](#-cross-engine-validation-one-model-one-energy) ·
@@ -34,6 +35,12 @@
 > `cellulose-forge chat` is a local AI agent powered by an Ollama model and
 > constrained by CelluloseForge's deterministic scientific rules.
 >
+> Prefer a guided browser workflow? Install `cellulose-forge[web]`, then run
+> `cellulose-forge gui --workspace ~/cellulose-forge-web-builds`. The local GUI
+> checks the request before building, displays progress and the build report,
+> provides an interactive molecular viewer, and downloads verified ZIP and PDB
+> files. See the **[local GUI guide](docs/gui.md)**.
+>
 > Prefer an interactive structure demonstration? **[Run the Jupyter
 > cellulose-building and visualization tutorial in Google
 > Colab](https://colab.research.google.com/github/askforarun/cellulose-forge/blob/main/tutorials/jupyter/cellulose_forge_visualization.ipynb)**
@@ -49,16 +56,6 @@ AMOEBA cellulose models within the narrower scopes documented below.
 CelluloseForge writes engine-native
 inputs and, where a reference route exists, checks that engines evaluate the
 **same energy function** for the same model.
-
-> [!NOTE]
-> ## New on `main`: polarizable cellulose
->
-> Finite native-cellulose systems can now be constructed with CHARMM Drude for
-> NAMD or OpenMM and with AMOEBA for OpenMM. Drude has matched finite-system
-> NAMD–OpenMM polarization-response checks; AMOEBA currently has construction
-> and OpenMM smoke-test evidence only. Both require user-supplied audited
-> parameter sources and do not yet provide runnable
-> periodic cellulose chains.
 
 ## ✨ Why CelluloseForge?
 
@@ -173,6 +170,7 @@ output, and arbitrary branched glycans.
 - [Installation](#installation)
 - [Verify the installation](#verify-the-installation)
 - [Quick start](#quick-start)
+- [Local GUI](#local-web-interface)
 - [Chitin and mannan](#chitin-and-mannan)
 - [Force-field workflows](#force-field-workflows)
 - [Output files and run inputs](#output-files-and-run-inputs)
@@ -407,14 +405,29 @@ python -m pip install "cellulose-forge[web]"
 cellulose-forge gui --workspace ~/cellulose-forge-web-builds
 ```
 
+![CelluloseForge local GUI showing the guided workflow, installed capabilities and molecular structure preview](docs/assets/celluloseforge-gui.png)
+
+*The local GUI guides request setup, review, building and structure inspection in
+one browser workflow.*
+
 The GUI reviews requests before creating a workspace and requires an explicit
-confirmation before execution. It can run coordinate-only, CHARMM36 and
-GLYCAM builds locally, show bounded progress and logs, and provide a verified
-ZIP containing the report-declared engine files, a sanitized build report and
-a checksum manifest. CHARMM36 can use the pinned installation from
+confirmation before execution. It supports coordinate-only, GLYCAM, CHARMM36,
+OpenFF Sage, OPLS-AA and OPLS-AA-SEI builds within the capabilities reported by
+the installed core. It shows build progress and logs, renders generated
+structures with the bundled offline viewer, and provides a verified ZIP
+containing the report-declared engine files, a sanitized build report and a
+checksum manifest. Selective chain- or layer-based position restraints use the
+same shared request model as the CLI.
+
+CHARMM36 can use the pinned installation from
 `cellulose-forge forcefield install charmm36`; GLYCAM requires AmberTools
-(`tleap`). Local parameter paths and executable choices are launch settings,
-not browser inputs. Use `cellulose-forge gui --help` for those options.
+(`tleap`). OpenFF Sage runs inside the GUI's own Python environment, so start the
+GUI from the environment created with `environment-openff.yml`; OPLS OpenMM and
+LAMMPS output can use a separate interpreter given with `--openmm-python`.
+CHARMM Drude and AMOEBA builds remain command-line workflows. Local parameter paths and executable choices are launch settings,
+not browser inputs. The optional assistant panel proposes values through a local
+Ollama model but cannot approve a build. See the [local GUI guide](docs/gui.md)
+or run `cellulose-forge gui --help`.
 
 ### Unit cell
 
@@ -1370,13 +1383,29 @@ crystals of every supported allomorph, for both variants
 These checks do not establish the accuracy of either force field for
 crystalline cellulose.
 
+### Polarizable validation protocols
+
+The polarizable workflows were evaluated with two different kinds of tests:
+
+| Model | System | Length and ensemble | Engine |
+| --- | --- | --- | --- |
+| CHARMM Drude / SWM4-NDP | Cellulose Iβ `(110)` slab with six layers, 10 DP12 chains per layer, an approximately 30 Å water film and 3,804 waters | 18 ns NVT production with dual Langevin, followed by a 400 ps NVT high-frequency trajectory; a separate Nosé–Hoover control continued for 1 ns plus 400 ps NVT | OpenMM 8.6.1, CUDA mixed precision |
+| AMOEBA | Frozen cellulose–water clusters extracted from the interface structures, containing 7–14 waters and 198–390 atoms | Static cluster-energy calculations; no MD length or ensemble | OpenMM with AMOEBA-BIO-2018 water and mutual polarization |
+
+The Drude runs assess stability for the stated hydrated slab and protocols.
+The AMOEBA calculations assess the static cluster-energy workflow and do not
+establish molecular-dynamics stability.
+
 ### What is not validated
 
 - Force-field accuracy against experiment beyond the scoped anhydrous I-beta
   bulk-lattice benchmark above. In particular, that benchmark does not
   validate hydration, mechanics, other allomorphs, slabs, fibrils, Drude or
   AMOEBA accuracy.
-- Long-time stability: the smoke tests run 1 ps.
+- Simulation stability was tested where dynamics were performed, within the
+  documented systems and protocols. Those results do not establish stability
+  for every allomorph, geometry, environment or production protocol; the
+  AMOEBA validation above is static rather than dynamical.
 - Production protocols: the generated run inputs are starting points.
 
 ## Common errors

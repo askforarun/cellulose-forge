@@ -17,7 +17,7 @@ from cellulose_forge.amoeba import (
     validate_amoeba_source_directory,
     write_amoeba_system,
 )
-from cellulose_forge.assistant import run_chat
+from cellulose_forge.assistant import DEFAULT_MODEL, run_chat
 from cellulose_forge.charmm36 import (
     FiniteCharmm36Topology,
     PeriodicCharmm36Topology,
@@ -483,6 +483,8 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     gui.add_argument("--lammps-executable", default="lmp")
     gui.add_argument("--namd-executable", default="namd3")
     gui.add_argument("--build-timeout", type=float, default=3600.0)
+    gui.add_argument("--assistant-model", default=DEFAULT_MODEL)
+    gui.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     gui.add_argument("--port", type=int, default=8765, help="loopback port (default: 8765)")
     gui.add_argument("--no-open", action="store_true", help="do not open the browser")
     return parser
@@ -510,7 +512,13 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, P
             build_timeout_seconds=args.build_timeout,
         )
         try:
-            return run_gui(config, port=args.port, open_browser=not args.no_open)
+            return run_gui(
+                config,
+                port=args.port,
+                open_browser=not args.no_open,
+                assistant_model=args.assistant_model,
+                ollama_url=args.ollama_url,
+            )
         except (RuntimeError, ValueError) as error:
             raise SystemExit(str(error)) from error
     if args.command == "chat":
