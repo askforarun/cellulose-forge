@@ -4,6 +4,8 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-27
+
 ### Added
 
 - The project overview illustration in the local GUI, reused from the README and served

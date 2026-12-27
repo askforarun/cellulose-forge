@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.26"]
+requires = ["hatchling>=1.26,<1.29"]
 build-backend = "hatchling.build"
 
 [project]
 name = "cellulose-forge"
-version = "1.6.0"
+version = "1.7.0"
 description = "Crystallography-first builder for simulation-ready cellulose and chitin crystals with cross-engine validated GROMACS, OpenMM, LAMMPS, NAMD and Amber output."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

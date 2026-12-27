@@ -16,7 +16,7 @@ Create and register the environment on macOS with:
 conda create -n cellulose-forge-notebook python=3.12 pip ipykernel -y
 
 ~/miniconda3/envs/cellulose-forge-notebook/bin/python \
-  -m pip install cellulose-forge==1.6.0 py3Dmol jupyterlab
+  -m pip install cellulose-forge==1.7.0 py3Dmol jupyterlab
 
 ~/miniconda3/envs/cellulose-forge-notebook/bin/python \
   -m ipykernel install --user \
