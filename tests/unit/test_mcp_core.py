@@ -1588,3 +1588,30 @@ def test_periodic_amber_build_returns_the_cli_refusal(tmp_path: Path) -> None:
     assert "Traceback" not in _serialized(response)
     assert server.workspace.read_state() == {"builds": {}, "reservations": {}}
     _within(response, "error")
+
+
+def test_fibril_profile_reaches_the_cli_as_one_comma_separated_value(tmp_path: Path) -> None:
+    server = _server(tmp_path)
+    arguments = server._cli_arguments(
+        {"shape": "fibril", "fibril_profile": [2, 3, 2], "face": [1, 1, 0]}, tmp_path / "out"
+    )
+    position = arguments.index("--fibril-profile")
+    assert arguments[position + 1] == "2,3,2"
+    assert arguments[arguments.index("--face") + 1 : arguments.index("--face") + 4] == [
+        "1",
+        "1",
+        "0",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("force_field", "engines"),
+    [
+        ("none", []),
+        ("glycam", ["gromacs"]),
+        ("charmm-drude", ["namd"]),
+        ("amoeba", ["openmm"]),
+    ],
+)
+def test_default_engine_matches_the_cli(force_field: str, engines: list[str]) -> None:
+    assert core.normalize_build_request({"force_field": force_field})["engines"] == engines

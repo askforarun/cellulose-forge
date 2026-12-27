@@ -29,7 +29,13 @@ from cellulose_forge.mcp_server.core import (
     ServerConfig,
     ToolError,
     ToolResponse,
-    validate_arguments,
+    validate_build_request,
+)
+from cellulose_forge.request_model import (
+    RequestLimitError,
+    check_request_limits,
+    missing_questions,
+    missing_requirements,
 )
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -593,6 +599,10 @@ def _short_answer_fields(lowered: str, fields: Mapping[str, Any]) -> dict[str, A
         boundary = re.fullmatch(r"(finite|periodic|infinite)(?:[ -]chains?)?", answer)
         if boundary:
             return {"chain_boundary": "finite" if boundary.group(1) == "finite" else "periodic"}
+    if any(item.key == "crystal.boundary" for item in missing_requirements(fields)) and (
+        re.fullmatch(r"(?:periodic|infinite)(?:[ -]chains?)?", answer)
+    ):
+        return {"chain_boundary": "periodic"}
     if shape == "slab" and "face" not in fields:
         face = re.fullmatch(rf"\(?\s*{_INDEX}[\s,]*{_INDEX}[\s,]*{_INDEX}\s*\)?", answer)
         if face:
@@ -768,51 +778,14 @@ def _preflight_questions(
     return tuple(questions)
 
 
-def _buildability_questions(request: Mapping[str, Any]) -> tuple[str, ...]:  # noqa: PLR0912
+def _buildability_questions(request: Mapping[str, Any]) -> tuple[str, ...]:
     """Return what the builder still needs before a proposal can be approved.
 
-    Each question mirrors a requirement the CelluloseForge CLI enforces, so a
-    proposal shown for approval is not refused for a missing value.
+    The questions come from the shared per-shape form model, which mirrors the
+    requirements the CelluloseForge CLI enforces, so a proposal shown for
+    approval is not refused for a missing value.
     """
-    shape = request.get("shape")
-    boundary = request.get("chain_boundary")
-    force_field = request.get("force_field")
-    has_force_field = force_field not in {None, "none"}
-    questions: list[str] = []
-    if shape in {"bulk", "crystal"} and "cells" not in request:
-        questions.append(
-            "How many unit-cell repeats along a, b and c should be used, for example 2x2x2?"
-        )
-    if shape == "slab":
-        if "face" not in request:
-            questions.append("Which crystal face should the slab expose, for example face 110?")
-        if not {"chains_per_layer", "slab_width"}.intersection(request):
-            questions.append("How many chains per layer, or what slab width, should be used?")
-        if not {"layers", "slab_thickness"}.intersection(request):
-            questions.append("How many layers, or what slab thickness, should be used?")
-        if not {"degree_polymerization", "slab_length"}.intersection(request):
-            questions.append(
-                "What degree of polymerization, or what slab length, should be used "
-                "(for example DP 12)?"
-            )
-    if shape == "fibril":
-        if not {"fibril_model", "fibril_profile"}.intersection(request):
-            questions.append("Which fibril model should be used: 18-chain, 24-chain or 36-chain?")
-        if "degree_polymerization" not in request:
-            questions.append("What degree of polymerization should be used (for example DP 12)?")
-    if shape in {"slab", "fibril"}:
-        if boundary is None:
-            questions.append("Should the chains be finite or periodic along the chain axis?")
-        elif boundary == "finite" and has_force_field and "padding_longitudinal" not in request:
-            questions.append(
-                "What longitudinal padding in angstrom should separate the chain ends?"
-            )
-    if not has_force_field and set(request).intersection(_RESTRAINT_FIELDS):
-        questions.append(
-            "Position restraints need a force field. Which force field should be used, "
-            "or should the restraints be removed?"
-        )
-    return tuple(questions)
+    return missing_questions(request)
 
 
 def _string_list(value: object, field: str) -> tuple[str, ...]:
@@ -861,7 +834,7 @@ def validate_proposal(value: Mapping[str, Any], *, model: str) -> AssistantPropo
     if not isinstance(request_value, Mapping):
         raise AssistantError("assistant returned an invalid build request")
     try:
-        request = validate_arguments(schemas.BUILD_SCHEMA, request_value)
+        request = validate_build_request(request_value)
     except ToolError as error:
         raise AssistantError(error.message) from error
     force_field = request.get("force_field", "none")
@@ -903,6 +876,13 @@ def propose_with_ollama(  # noqa: PLR0913
         dict(explicit_fields) if explicit_fields is not None else _explicit_prompt_fields(prompt)
     )
     _validate_polarizable_request(explicit)
+    try:
+        # Refuse an oversized request before the model is contacted.
+        check_request_limits(explicit)
+    except RequestLimitError as error:
+        raise AssistantError(
+            error.message + (f". Fix: {error.fix}" if error.fix else "")
+        ) from error
     unsupported_force_field = explicit.get("force_field")
     if unsupported_force_field not in (None, *ASSISTANT_FORCE_FIELDS):
         raise AssistantError(f"assistant force field is not enabled yet: {unsupported_force_field}")

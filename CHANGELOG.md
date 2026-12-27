@@ -4,6 +4,58 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Shared resource-safety ceilings for build requests received by the MCP
+  server, chat assistant and web interface. Oversized or
+  non-finite requests are refused with `CF_REQUEST_LIMIT` before output is
+  reserved. Dimension-based slabs use closed-form unit-cell arithmetic, so
+  the check constructs no structure and its cost is independent of requested
+  size or Miller-index magnitude.
+- `cellulose_forge.request_model`, the shared description of the fields and
+  requirements for every shape. The chat assistant and web interface consume
+  this model rather than duplicating required-field rules.
+- A secure, loopback-only web preview installed with the `web` extra and
+  launched with `cellulose-forge gui`. Its first read-only slice reports live
+  capabilities and limitations and provides a capability-driven request form,
+  review panel and exact command-line preview. It preflights requests without
+  constructing a structure or creating a workspace; build execution remains
+  disabled until the controlled-build milestone.
+- `preflight_build_request`, which applies the command-line builder's own
+  pre-construction refusals in the builder's order and with the builder's
+  refusal codes, without building anything. Refusals the builder leaves uncoded
+  are reported as `CF_REQUEST_SCOPE`. The web interface additionally refuses
+  values the builder would silently ignore, such as `vacuum` on a bulk crystal.
+  A test runs each case through both the preflight and the builder.
+  Size-dependent checks that need the constructed box, such as the minimum
+  periodic box for a force field, remain build-time checks.
+- The web interface refuses request bodies over 64 KiB, malformed
+  `Content-Length` headers and JSON objects that repeat a key.
+- `cellulose_forge.service`, the adapter-neutral request services. It holds the
+  single request-to-flag mapping used by the MCP build path, a display-only
+  command-line preview and the request review payload. The preview is the same
+  on every machine: the output location and every launch-time parameter source
+  or interpreter appear as documented placeholders, never as local paths. It is
+  shell-quoted for reading and never executed. The review reports the
+  normalized request, the unmet requirements with their stable keys and
+  questions, the limitations the registry declares for the request, and the
+  equivalent command line once the request is complete, without constructing a
+  structure or creating a workspace.
+
+### Fixed
+
+- The MCP server refuses negative or all-zero restraint forces and the face
+  `(0 0 0)`.
+- The chat assistant asks for required crystal boundaries and AMOEBA chain
+  length before presenting a proposal that the builder would refuse.
+- The MCP server passes `fibril_profile` to the builder as one comma-separated
+  value; a custom fibril profile was previously refused as unrecognized
+  arguments.
+- A CHARMM Drude or AMOEBA request that names no engine is recorded with the
+  builder's default engine for that force field (NAMD or OpenMM), not GROMACS.
+- Requesting the 36-chain fibril for an allomorph that has none (cellulose
+  III-I) is a one-line refusal instead of a Python traceback.
+
 ## 1.6.0 - 2026-12-25
 
 ### Fixed

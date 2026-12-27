@@ -28,6 +28,16 @@ REFUSALS: tuple[Refusal, ...] = (
         "CF_ENGINE_FORCE_FIELD_MISMATCH",
         "The requested MD engine and force-field combination is unsupported or incomplete.",
     ),
+    Refusal(
+        "CF_REQUEST_LIMIT",
+        "The request carries a non-finite number or exceeds a resource-safety ceiling "
+        "of the MCP server, chat assistant or web interface.",
+    ),
+    Refusal(
+        "CF_REQUEST_SCOPE",
+        "The request combines a polymer, allomorph, shape or geometry field that does not "
+        "belong to the selected build scope.",
+    ),
 )
 
 _CODES = frozenset(item.code for item in REFUSALS)

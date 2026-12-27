@@ -31,6 +31,17 @@ from typing import Any
 from cellulose_forge import __version__
 from cellulose_forge.mcp_server import schemas
 from cellulose_forge.refusals import parse_coded_refusal
+from cellulose_forge.request_model import (
+    ALLOMORPH_DEFINITIONS,
+    REQUEST_LIMIT_CODE,
+    REQUEST_SCOPE_CODE,
+    RequestLimitError,
+    RequestScopeError,
+    builder_refused_fields,
+    check_request_limits,
+    check_request_scope,
+    inapplicable_fields,
+)
 
 CONTROL_DIRECTORY = ".cellulose_forge_mcp"
 WORKSPACE_LOCK_TIMEOUT_SECONDS = 30.0
@@ -294,6 +305,9 @@ def _type_ok(expected: str, value: Any) -> bool:
 
 
 def _validate_value(name: str, specification: Mapping[str, Any], value: Any) -> None:
+    # NaN compares false against every bound, so it must be refused explicitly.
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ToolError("refused", f"{name} must be a finite number", code=REQUEST_LIMIT_CODE)
     if "enum" in specification and value not in specification["enum"]:
         choices = ", ".join(str(item) for item in specification["enum"])
         raise ToolError("refused", f"{name} must be one of: {choices}")
@@ -336,6 +350,249 @@ def validate_arguments(
         _validate_value(name, properties[name], value)
         cleaned[name] = value
     return cleaned
+
+
+def validate_build_request(
+    arguments: Mapping[str, Any] | None, schema: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Validate a build request against the schema and shared resource ceilings."""
+    cleaned = validate_arguments(schemas.BUILD_SCHEMA if schema is None else schema, arguments)
+    _check_limits(cleaned)
+    return cleaned
+
+
+# Engine the command-line builder writes when a force-field request names none.
+_DEFAULT_ENGINES = {"none": (), "charmm-drude": ("namd",), "amoeba": ("openmm",)}
+
+
+def normalize_build_request(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the request defaults used by the CLI and recorded build identity."""
+    request = {
+        key: value
+        for key, value in sorted(arguments.items())
+        if key not in {"detail", "overwrite", "output"}
+    }
+    request.setdefault("polymer", "cellulose")
+    request.setdefault("force_field", "none")
+    # Mirror the CLI default engine for each force field.
+    if not request.get("engines"):
+        request["engines"] = list(_DEFAULT_ENGINES.get(request["force_field"], ("gromacs",)))
+    return dict(sorted(request.items()))
+
+
+def _refuse_polarizable_scope(request: Mapping[str, Any]) -> None:
+    """The CLI's polarizable checks, which it runs before reading the crystal."""
+    from cellulose_forge.limitations import POLARIZABLE_SCOPES  # noqa: PLC0415
+
+    force_field = str(request["force_field"])
+    scope = POLARIZABLE_SCOPES.get(force_field)
+    if scope is None:
+        return
+    shape = str(request.get("shape", ""))
+    boundary = request.get("chain_boundary")
+    if any(engine not in scope.engines for engine in request["engines"]):
+        supported = ", ".join(sorted(scope.engines))
+        raise ToolError(
+            "refused",
+            f"{force_field} supports only these engines: {supported}",
+            code="CF_ENGINE_FORCE_FIELD_MISMATCH",
+        )
+    outside_scope = request["polymer"] not in scope.polymers or shape not in scope.shapes
+    # The CLI tests the Drude chain boundary before the polymer and shape.
+    if outside_scope and force_field != "charmm-drude":
+        raise ToolError(
+            "refused",
+            f"{force_field} does not support this polymer and shape combination",
+            code="CF_POLARIZABLE_SCOPE",
+        )
+    if boundary is not None and boundary not in scope.chain_boundaries:
+        raise ToolError(
+            "refused",
+            f"{force_field} does not support {boundary} chains",
+            f"use chain_boundary {' or '.join(sorted(scope.chain_boundaries))}",
+            "CF_CHAIN_BOUNDARY_SCOPE",
+        )
+    if outside_scope:
+        raise ToolError(
+            "refused",
+            f"{force_field} does not support this polymer and shape combination",
+            code="CF_POLARIZABLE_SCOPE",
+        )
+    if force_field == "amoeba" and shape == "slab" and request.get("allomorph") == "I-alpha":
+        raise ToolError(
+            "refused",
+            "AMOEBA I-alpha slabs are temporarily unsupported; the I-alpha 36-chain "
+            "fibril remains supported",
+            code=REQUEST_SCOPE_CODE,
+        )
+
+
+def preflight_build_request(
+    arguments: Mapping[str, Any], *, refuse_ignored_fields: bool = True
+) -> dict[str, Any]:
+    """Apply the builder's own refusals without constructing a system.
+
+    The checks run in the order the command-line builder applies them, and a
+    refusal carries the code the builder gives it. Refusals the builder leaves
+    uncoded are reported as ``CF_REQUEST_SCOPE``. A request that passes here and
+    has no missing requirement is one the builder accepts.
+
+    The builder silently ignores some values that do not belong to the shape,
+    such as ``vacuum`` on a bulk crystal. With ``refuse_ignored_fields`` those
+    are refused as well, which is the deliberate, stricter behaviour of
+    interactive forms; without it only the fields the builder refuses are.
+    """
+    from cellulose_forge.polymer_profiles import (  # noqa: PLC0415
+        capability_error,
+        engine_capability_error,
+    )
+
+    request = normalize_build_request(arguments)
+    polymer = str(request["polymer"])
+    allomorph = str(request.get("allomorph", ""))
+    shape = str(request.get("shape", ""))
+    force_field = str(request["force_field"])
+    engines = tuple(str(value) for value in request["engines"])
+    boundary_value = request.get("chain_boundary")
+    chain_boundary = str(boundary_value) if boundary_value is not None else None
+
+    engine_error = engine_capability_error(polymer, force_field, engines)
+    if engine_error is not None:
+        raise ToolError("refused", engine_error, code="CF_ENGINE_FORCE_FIELD_MISMATCH")
+    _refuse_polarizable_scope(request)
+
+    if allomorph and allomorph not in ALLOMORPH_DEFINITIONS.get(polymer, {}):
+        supported = ", ".join(ALLOMORPH_DEFINITIONS.get(polymer, {}))
+        raise ToolError(
+            "refused",
+            f"{allomorph!r} is not a {polymer} allomorph; choose {supported}",
+            code=REQUEST_SCOPE_CODE,
+        )
+
+    unsupported = capability_error(polymer, force_field, shape, engines, chain_boundary)
+    if unsupported is not None:
+        # The same mapping the CLI applies to this diagnostic.
+        if "periodic chains" in unsupported or "finite chains" in unsupported:
+            code = "CF_CHAIN_BOUNDARY_SCOPE"
+        elif force_field in {"charmm-drude", "amoeba"}:
+            code = "CF_POLARIZABLE_SCOPE"
+        else:
+            code = REQUEST_SCOPE_CODE
+        raise ToolError("refused", unsupported, code=code)
+
+    stale = (
+        inapplicable_fields(request) if refuse_ignored_fields else builder_refused_fields(request)
+    )
+    if stale:
+        raise ToolError(
+            "refused",
+            f"{shape} requests do not take: {', '.join(stale)}",
+            "remove fields left over from another shape",
+            REQUEST_SCOPE_CODE,
+        )
+
+    if shape in {"unit-cell", "bulk", "crystal"} and chain_boundary == "finite":
+        raise ToolError(
+            "refused",
+            f"{shape} requires periodic chains",
+            code="CF_CHAIN_BOUNDARY_SCOPE",
+        )
+    try:
+        check_request_scope(request)
+    except RequestScopeError as error:
+        raise ToolError("refused", error.message, error.fix, error.code) from error
+    return request
+
+
+def _check_limits(request: Mapping[str, Any]) -> None:
+    try:
+        check_request_limits(request)
+    except RequestLimitError as error:
+        raise ToolError("refused", error.message, error.fix, REQUEST_LIMIT_CODE) from error
+
+
+def capability_rows(arguments: Mapping[str, Any]) -> ToolResponse:
+    """Return the capability rows that match the filters.
+
+    This reads only the declared polymer profiles. It needs no workspace and
+    no server configuration, so read-only adapters can call it directly.
+    """
+    from cellulose_forge import cli  # noqa: PLC0415 - avoid import cost at server start
+    from cellulose_forge.limitations import POLARIZABLE_SCOPES  # noqa: PLC0415
+    from cellulose_forge.polymer_profiles import (  # noqa: PLC0415
+        _ENGINE_ORDER,
+        _SHAPE_ORDER,
+        POLYMER_PROFILES,
+        capability_error,
+    )
+
+    filters = {
+        key: arguments[key]
+        for key in ("polymer", "shape", "force_field", "engine")
+        if key in arguments
+    }
+    structured: dict[str, Any]
+    if not filters and not arguments.get("all", False):
+        structured = {
+            "status": "filter_required",
+            "polymers": list(POLYMER_PROFILES),
+            "force_fields": list(schemas.FORCE_FIELDS),
+            "hint": "filter by polymer, shape, force_field or engine, or pass all=true",
+        }
+        return ToolResponse(structured, "filter_required: pass a filter or all=true")
+    allomorphs = {
+        "cellulose": list(cli._CELLULOSE_ALLOMORPHS),
+        "chitin": list(cli._CHITIN_ALLOMORPHS),
+        "mannan": list(cli._MANNAN_ALLOMORPHS),
+    }
+    rows: list[dict[str, Any]] = []
+    for polymer, profile in POLYMER_PROFILES.items():
+        if filters.get("polymer", polymer) != polymer:
+            continue
+        for force_field, capability in profile.force_fields.items():
+            # Advertise only what the build tool accepts; backends that need
+            # user-supplied parameter directories are not exposed here yet.
+            if force_field not in schemas.FORCE_FIELDS:
+                continue
+            if filters.get("force_field", force_field) != force_field:
+                continue
+            shapes = [shape for shape in _SHAPE_ORDER if shape in capability.shapes]
+            engines = [engine for engine in _ENGINE_ORDER if engine in capability.engines]
+            polarizable_scope = POLARIZABLE_SCOPES.get(force_field)
+            if polarizable_scope is not None:
+                shapes = [shape for shape in shapes if shape in polarizable_scope.shapes]
+                engines = [engine for engine in engines if engine in polarizable_scope.engines]
+            if "shape" in filters and filters["shape"] not in shapes:
+                continue
+            if "engine" in filters and filters["engine"] not in engines:
+                continue
+            row: dict[str, Any] = {
+                "polymer": polymer,
+                "force_field": force_field,
+                "shapes": shapes,
+                "engines": engines,
+            }
+            if polarizable_scope is not None:
+                row["chain_boundaries"] = sorted(polarizable_scope.chain_boundaries)
+            periodic_only = [
+                shape
+                for shape in shapes
+                if capability_error(polymer, force_field, shape, (), "finite") is not None
+                and capability_error(polymer, force_field, shape, (), "periodic") is None
+            ]
+            if periodic_only:
+                row["periodic_only"] = periodic_only
+            finite_only = [engine for engine in engines if engine in capability.finite_only_engines]
+            if finite_only:
+                row["finite_only_engines"] = finite_only
+            rows.append(row)
+    polymers = sorted({row["polymer"] for row in rows}, key=list(POLYMER_PROFILES).index)
+    structured = {
+        "status": "ok",
+        "rows": rows,
+        "allomorphs": {polymer: allomorphs[polymer] for polymer in polymers},
+    }
+    return ToolResponse(structured, f"ok: {len(rows)} capability row(s)")
 
 
 # ---------------------------------------------------------------------------
@@ -464,21 +721,6 @@ class Workspace:
                 yield
             finally:
                 self._file_lock.release()
-
-
-def _normalized_request(arguments: Mapping[str, Any]) -> dict[str, Any]:
-    """The build request that determines identity (detail/overwrite excluded)."""
-    request = {
-        key: value
-        for key, value in sorted(arguments.items())
-        if key not in {"detail", "overwrite", "output"}
-    }
-    request.setdefault("polymer", "cellulose")
-    request.setdefault("force_field", "none")
-    # Mirror the CLI default: force-field builds without an engine write GROMACS.
-    if not request.get("engines"):
-        request["engines"] = [] if request["force_field"] == "none" else ["gromacs"]
-    return dict(sorted(request.items()))
 
 
 def _owner(builds: Mapping[str, Mapping[str, Any]], relative_output: str) -> str | None:
@@ -723,7 +965,12 @@ class CelluloseForgeMCP:
         if name not in handlers:
             return error_response(ToolError("refused", f"unknown tool {name!r}"))
         try:
-            return handlers[name](validate_arguments(schema[name], arguments))
+            validated = (
+                validate_build_request(arguments)
+                if name == "build"
+                else validate_arguments(schema[name], arguments)
+            )
+            return handlers[name](validated)
         except ToolError as error:
             return error_response(
                 ToolError(
@@ -805,39 +1052,11 @@ class CelluloseForgeMCP:
             )
 
     def _cli_arguments(self, request: Mapping[str, Any], output: Path) -> list[str]:
-        arguments: list[str] = []
-        for key, value in request.items():
-            if key == "engines":
-                for engine in value:
-                    arguments.extend(("--md-engine", str(engine)))
-                continue
-            flag = "--" + key.replace("_", "-")
-            if isinstance(value, list):
-                arguments.extend((flag, *(str(item) for item in value)))
-            else:
-                arguments.extend((flag, str(value)))
-        engines = request.get("engines", [])
-        force_field = request.get("force_field")
-        config = self.config
-        if "namd" in engines and config.charmm_parameter_file is not None:
-            arguments.extend(("--charmm-parameter-file", str(config.charmm_parameter_file)))
-        if force_field == "charmm36" and config.charmm_force_field_directory is not None:
-            arguments.extend(
-                ("--charmm-force-field-directory", str(config.charmm_force_field_directory))
-            )
-        if force_field == "charmm-drude" and config.drude_toppar_directory is not None:
-            arguments.extend(("--drude-toppar-directory", str(config.drude_toppar_directory)))
-        if force_field == "amoeba" and config.amoeba_source_directory is not None:
-            arguments.extend(("--amoeba-source-directory", str(config.amoeba_source_directory)))
-        if force_field == "glycam":
-            arguments.extend(("--tleap-executable", config.tleap_executable))
-            if config.parmed_python:
-                arguments.extend(("--parmed-python", config.parmed_python))
-        if config.openmm_python and {"openmm", "lammps"} & set(engines):
-            arguments.extend(("--openmm-python", config.openmm_python))
-        target = output / "structure.pdb" if force_field == "none" else output
-        arguments.extend(("--output", str(target)))
-        return arguments
+        """The builder flags for this request, from the shared request-to-flag mapping."""
+        # Imported inside the method: the service module imports this one.
+        from cellulose_forge.service import cli_arguments  # noqa: PLC0415
+
+        return cli_arguments(request, output, self.config)
 
     def _reservation_alive(self, reservation: Mapping[str, Any]) -> bool:
         """Whether the server process that reserved an output may still be building."""
@@ -1014,7 +1233,9 @@ class CelluloseForgeMCP:
         """Run one validated build and return a compact summary."""
         detail = arguments.get("detail", "summary")
         overwrite = bool(arguments.get("overwrite", False))
-        request = _normalized_request(arguments)
+        request = normalize_build_request(arguments)
+        # Direct callers bypass ``call``; the ceilings still apply to them.
+        _check_limits(request)
         # Defence in depth behind the schema: no list value may introduce
         # another command-line flag. Checked before any output is reserved.
         for key, value in request.items():
@@ -1213,84 +1434,7 @@ class CelluloseForgeMCP:
 
     def _capability_rows(self, arguments: dict[str, Any]) -> ToolResponse:
         """Return only the capability rows that match the filters."""
-        from cellulose_forge import cli  # noqa: PLC0415 - avoid import cost at server start
-        from cellulose_forge.limitations import POLARIZABLE_SCOPES  # noqa: PLC0415
-        from cellulose_forge.polymer_profiles import (  # noqa: PLC0415
-            _ENGINE_ORDER,
-            _SHAPE_ORDER,
-            POLYMER_PROFILES,
-            capability_error,
-        )
-
-        filters = {
-            key: arguments[key]
-            for key in ("polymer", "shape", "force_field", "engine")
-            if key in arguments
-        }
-        structured: dict[str, Any]
-        if not filters and not arguments.get("all", False):
-            structured = {
-                "status": "filter_required",
-                "polymers": list(POLYMER_PROFILES),
-                "force_fields": list(schemas.FORCE_FIELDS),
-                "hint": "filter by polymer, shape, force_field or engine, or pass all=true",
-            }
-            return ToolResponse(structured, "filter_required: pass a filter or all=true")
-        allomorphs = {
-            "cellulose": list(cli._CELLULOSE_ALLOMORPHS),
-            "chitin": list(cli._CHITIN_ALLOMORPHS),
-            "mannan": list(cli._MANNAN_ALLOMORPHS),
-        }
-        rows: list[dict[str, Any]] = []
-        for polymer, profile in POLYMER_PROFILES.items():
-            if filters.get("polymer", polymer) != polymer:
-                continue
-            for force_field, capability in profile.force_fields.items():
-                # Advertise only what the build tool accepts; backends that need
-                # user-supplied parameter directories are not exposed here yet.
-                if force_field not in schemas.FORCE_FIELDS:
-                    continue
-                if filters.get("force_field", force_field) != force_field:
-                    continue
-                shapes = [shape for shape in _SHAPE_ORDER if shape in capability.shapes]
-                engines = [engine for engine in _ENGINE_ORDER if engine in capability.engines]
-                polarizable_scope = POLARIZABLE_SCOPES.get(force_field)
-                if polarizable_scope is not None:
-                    shapes = [shape for shape in shapes if shape in polarizable_scope.shapes]
-                    engines = [engine for engine in engines if engine in polarizable_scope.engines]
-                if "shape" in filters and filters["shape"] not in shapes:
-                    continue
-                if "engine" in filters and filters["engine"] not in engines:
-                    continue
-                row: dict[str, Any] = {
-                    "polymer": polymer,
-                    "force_field": force_field,
-                    "shapes": shapes,
-                    "engines": engines,
-                }
-                if polarizable_scope is not None:
-                    row["chain_boundaries"] = sorted(polarizable_scope.chain_boundaries)
-                periodic_only = [
-                    shape
-                    for shape in shapes
-                    if capability_error(polymer, force_field, shape, (), "finite") is not None
-                    and capability_error(polymer, force_field, shape, (), "periodic") is None
-                ]
-                if periodic_only:
-                    row["periodic_only"] = periodic_only
-                finite_only = [
-                    engine for engine in engines if engine in capability.finite_only_engines
-                ]
-                if finite_only:
-                    row["finite_only_engines"] = finite_only
-                rows.append(row)
-        polymers = sorted({row["polymer"] for row in rows}, key=list(POLYMER_PROFILES).index)
-        structured = {
-            "status": "ok",
-            "rows": rows,
-            "allomorphs": {polymer: allomorphs[polymer] for polymer in polymers},
-        }
-        return ToolResponse(structured, f"ok: {len(rows)} capability row(s)")
+        return capability_rows(arguments)
 
     # -- check_build --------------------------------------------------------
 

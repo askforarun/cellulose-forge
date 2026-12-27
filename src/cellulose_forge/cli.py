@@ -107,6 +107,10 @@ from cellulose_forge.polymer_profiles import (
     engine_capability_error,
 )
 from cellulose_forge.refusals import coded_refusal
+from cellulose_forge.request_model import (
+    ALLOMORPH_DEFINITIONS,
+    MINIMUM_FINITE_PADDING_ANGSTROM,
+)
 from cellulose_forge.restraints import (
     ChainRestraints,
     group_mapped_chains,
@@ -123,15 +127,10 @@ from cellulose_forge.run_inputs import (
     write_gromacs_run_inputs,
 )
 
-_CELLULOSE_ALLOMORPHS = {
-    "I-alpha": "i_alpha",
-    "I-beta": "i_beta",
-    "II": "ii",
-    "III-I": "iii_i",
-}
-_CHITIN_ALLOMORPHS = {"alpha": "alpha", "beta": "beta"}
-_MANNAN_ALLOMORPHS = {"I": "i"}
-_MINIMUM_FINITE_LONGITUDINAL_PADDING_ANGSTROM = 3.0
+_CELLULOSE_ALLOMORPHS = ALLOMORPH_DEFINITIONS["cellulose"]
+_CHITIN_ALLOMORPHS = ALLOMORPH_DEFINITIONS["chitin"]
+_MANNAN_ALLOMORPHS = ALLOMORPH_DEFINITIONS["mannan"]
+_MINIMUM_FINITE_LONGITUDINAL_PADDING_ANGSTROM = MINIMUM_FINITE_PADDING_ANGSTROM
 _RECOMMENDED_FINITE_LONGITUDINAL_PADDING_ANGSTROM = 12.0
 _OPLS_FORCE_FIELDS = frozenset({"opls-aa", "opls-aa-sei"})
 
@@ -469,12 +468,33 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     chat.add_argument("--tleap-executable", default="tleap")
     chat.add_argument("--namd-executable", default="namd3")
     chat.add_argument("--build-timeout", type=float, default=3600.0)
+    gui = subparsers.add_parser("gui", help="start the local CelluloseForge web interface")
+    gui.add_argument(
+        "--workspace",
+        type=Path,
+        default=Path.cwd() / "cellulose-forge-web-builds",
+        help="directory reserved for local GUI jobs",
+    )
+    gui.add_argument("--port", type=int, default=8765, help="loopback port (default: 8765)")
+    gui.add_argument("--no-open", action="store_true", help="do not open the browser")
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0912, PLR0915
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, PLR0915
     """Run the command-line interface."""
     args = build_parser().parse_args(argv)
+    if args.command == "gui":
+        try:
+            from cellulose_forge.web import run_gui  # noqa: PLC0415
+        except ImportError as error:
+            raise SystemExit(
+                "the local GUI dependencies are missing; install cellulose-forge[web]"
+            ) from error
+        config = ServerConfig(workspace=args.workspace)
+        try:
+            return run_gui(config, port=args.port, open_browser=not args.no_open)
+        except (RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
     if args.command == "chat":
         config = ServerConfig(
             workspace=args.workspace,
@@ -2196,15 +2216,18 @@ def _build_fibril(
     if args.chain_boundary == "periodic" and args.padding_longitudinal not in {None, 0}:
         parser.error("--padding-longitudinal must be zero with --chain-boundary periodic")
     if args.fibril_model == "36-chain":
-        return build_36_chain_fibril(
-            definition,
-            degree_polymerization=args.degree_polymerization,
-            vacuum=args.vacuum,
-            padding_x=args.padding_x,
-            padding_y=args.padding_y,
-            padding_z=args.padding_longitudinal,
-            chain_boundary=args.chain_boundary,
-        )
+        try:
+            return build_36_chain_fibril(
+                definition,
+                degree_polymerization=args.degree_polymerization,
+                vacuum=args.vacuum,
+                padding_x=args.padding_x,
+                padding_y=args.padding_y,
+                padding_z=args.padding_longitudinal,
+                chain_boundary=args.chain_boundary,
+            )
+        except ValueError as error:
+            parser.error(str(error))
     model_name = args.fibril_model or "custom"
     row_counts = (
         I_BETA_FIBRIL_PROFILES[model_name] if args.fibril_model is not None else args.fibril_profile

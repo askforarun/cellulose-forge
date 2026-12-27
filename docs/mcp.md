@@ -99,6 +99,11 @@ becomes `chains_per_layer`); `engines` replaces repeated `--md-engine`. The
 CLI validates every combination and its refusals are returned unchanged. Selected
 scope refusals also carry a stable `code` field so an agent does not need to
 parse English; see [limitations.md](limitations.md#stable-refusal-codes).
+A `build` request that carries a non-finite number or exceeds a resource-safety
+ceiling is refused with the code `CF_REQUEST_LIMIT` before any output is
+reserved. The ceilings are 10,000 for counts, 1,000 per bulk repeat, 10,000
+angstrom for distances and 100,000 polymer repeat units in total; they protect
+the machine and are not scientific recommendations.
 Agents learn the limits of CelluloseForge without trial and error: the server
 sends its general limitations as MCP server instructions, `list_capabilities`
 with `limits=true` (optionally with `polymer`, `force_field`, `shape` or

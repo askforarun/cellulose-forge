@@ -16,6 +16,8 @@ Selected CLI refusals begin with a stable code in square brackets. MCP returns t
 | `CF_POLARIZABLE_SCOPE` | The requested polymer, shape or build scope is unsupported by the polarizable force field. |
 | `CF_CHAIN_BOUNDARY_SCOPE` | The requested finite or periodic chain boundary is unsupported for this build. |
 | `CF_ENGINE_FORCE_FIELD_MISMATCH` | The requested MD engine and force-field combination is unsupported or incomplete. |
+| `CF_REQUEST_LIMIT` | The request carries a non-finite number or exceeds a resource-safety ceiling of the MCP server, chat assistant or web interface. |
+| `CF_REQUEST_SCOPE` | The request combines a polymer, allomorph, shape or geometry field that does not belong to the selected build scope. |
 
 | Code | Applies to | Limitation |
 |---|---|---|

@@ -19,6 +19,8 @@ from typing import Literal
 from cellulose_forge.polymer_profiles import POLYMER_PROFILES
 from cellulose_forge.refusals import REFUSALS
 
+_ALL_AUDIENCES = frozenset({"cli", "mcp", "assistant", "web"})
+
 
 @dataclass(frozen=True)
 class Limitation:
@@ -35,8 +37,17 @@ class Limitation:
     polymers: frozenset[str] = frozenset()
     shapes: frozenset[str] = frozenset()
     engines: frozenset[str] = frozenset()
-    audiences: frozenset[str] = frozenset({"cli", "mcp", "assistant"})
+    audiences: frozenset[str] = _ALL_AUDIENCES
     general: bool = False
+    # Wording for a person using the web interface, where the default summary
+    # addresses an AI agent.
+    web_summary: str | None = None
+
+    def summary_for(self, audience: str | None = None) -> str:
+        """The summary worded for one audience."""
+        if audience == "web" and self.web_summary is not None:
+            return self.web_summary
+        return self.summary
 
     def applies(
         self,
@@ -126,6 +137,10 @@ LIMITATIONS: tuple[Limitation, ...] = (
         "Executables and external parameter locations are launch configuration. An agent "
         "cannot set them through tool arguments and must not guess paths.",
         general=True,
+        web_summary=(
+            "Executables and external parameter locations are launch configuration. Set "
+            "them when starting CelluloseForge; they are not fields of the build form."
+        ),
     ),
     Limitation(
         "lattice_benchmark_scope",
@@ -204,7 +219,7 @@ def limitations_for(
     polymer: str | None = None,
     shape: str | None = None,
     engine: str | None = None,
-    audience: Literal["cli", "mcp", "assistant"] | None = None,
+    audience: Literal["cli", "mcp", "assistant", "web"] | None = None,
 ) -> tuple[Limitation, ...]:
     """Limits relevant to an optional force field and polymer, in declared order."""
     return tuple(
@@ -220,6 +235,37 @@ def limitations_for(
     )
 
 
+def limitations_for_request(  # noqa: PLR0913 - one keyword per request facet
+    *,
+    force_field: str | None,
+    polymer: str | None,
+    shape: str | None = None,
+    engines: Iterable[str] = (),
+    audience: Literal["cli", "mcp", "assistant", "web"] | None = None,
+    general: bool = True,
+) -> tuple[Limitation, ...]:
+    """Limits that apply to one build request, in declared order.
+
+    A request names several engines, so an engine-specific limit applies when
+    any requested engine matches. A shape-specific limit is left out while the
+    shape is unknown. With ``general`` false only the limits specific to this
+    force field, polymer, shape or engine are returned.
+    """
+    selected_engines = frozenset(engines)
+    return tuple(
+        limit
+        for limit in limitations_for(
+            force_field=force_field,
+            polymer=polymer,
+            shape=shape,
+            audience=audience,
+        )
+        if (general or limit.force_fields or limit.polymers or limit.shapes or limit.engines)
+        and (shape is not None or not limit.shapes)
+        and (not limit.engines or bool(limit.engines & selected_engines))
+    )
+
+
 def limitation_codes(
     *,
     force_field: str | None,
@@ -232,19 +278,16 @@ def limitation_codes(
     General limits are left out: they apply to every build and are stated once
     in the MCP server instructions.
     """
-    selected_engines = frozenset(engines)
-    limits = limitations_for(
-        force_field=force_field,
-        polymer=polymer,
-        shape=shape,
-        audience="mcp",
-    )
     return [
         limit.code
-        for limit in limits
-        if (limit.force_fields or limit.polymers or limit.shapes or limit.engines)
-        and (shape is not None or not limit.shapes)
-        and (not limit.engines or bool(limit.engines & selected_engines))
+        for limit in limitations_for_request(
+            force_field=force_field,
+            polymer=polymer,
+            shape=shape,
+            engines=engines,
+            audience="mcp",
+            general=False,
+        )
     ]
 
 
@@ -275,7 +318,7 @@ def _scope(limit: Limitation) -> str:
         *sorted(limit.shapes),
         *sorted(limit.engines),
     ]
-    if limit.audiences != frozenset({"cli", "mcp", "assistant"}):
+    if limit.audiences != _ALL_AUDIENCES:
         parts.extend(sorted(limit.audiences))
     return ", ".join(parts) if parts else "all builds"
 

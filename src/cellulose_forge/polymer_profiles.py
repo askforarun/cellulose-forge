@@ -33,6 +33,23 @@ class PolymerProfile:
 _CELLULOSE_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "crystal", "slab", "fibril"})
 _CHITIN_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "crystal", "slab"})
 _ENGINE_ORDER = ("gromacs", "openmm", "lammps", "namd", "amber")
+FORCE_FIELD_DISPLAY_NAMES: Mapping[str, str] = {
+    "none": "Coordinates only",
+    "glycam": "GLYCAM",
+    "charmm36": "CHARMM36",
+    "charmm-drude": "CHARMM Drude",
+    "amoeba": "AMOEBA",
+    "openff": "OpenFF Sage",
+    "opls-aa": "OPLS-AA",
+    "opls-aa-sei": "OPLS-AA-SEI",
+}
+ENGINE_DISPLAY_NAMES: Mapping[str, str] = {
+    "gromacs": "GROMACS",
+    "openmm": "OpenMM",
+    "lammps": "LAMMPS",
+    "namd": "NAMD",
+    "amber": "Amber",
+}
 _SHAPE_ORDER = ("unit-cell", "bulk", "crystal", "slab", "fibril")
 
 POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
