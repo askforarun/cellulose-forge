@@ -22,9 +22,10 @@ Three boundaries are deliberate and load-bearing:
   still inside its own job directory, and every bundle member is scanned for
   local provenance before it is packaged.
 
-The local GUI accepts coordinate-only, CHARMM36 and GLYCAM requests. Parameter
-sources and executable choices remain launch-time configuration: browser input
-can select a scientific workflow, but can never select a program or local path.
+The local GUI accepts every non-polarizable force field exposed by the shared
+capability model. Parameter sources, optional Python environments and executable
+choices remain launch-time configuration: browser input can select a scientific
+workflow, but can never select a program or local path.
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ TERMINATION_GRACE_SECONDS = 5.0
 TERMINATION_POLL_SECONDS = 0.05
 READER_JOIN_SECONDS = 10.0
 
-GUI_FORCE_FIELDS = frozenset({"none", "charmm36", "glycam"})
+GUI_FORCE_FIELDS = frozenset({"none", "charmm36", "glycam", "openff", "opls-aa", "opls-aa-sei"})
 MANIFEST_NAME = "manifest.json"
 REPORT_NAME = "build_report.json"
 
@@ -137,7 +138,7 @@ JOB_REFUSALS: tuple[Refusal, ...] = (
     Refusal(CODE_PLATFORM, "Local GUI builds are not supported on this operating system yet."),
     Refusal(
         CODE_COORDINATE_ONLY,
-        "The local GUI builds coordinate-only, CHARMM36 and GLYCAM requests.",
+        "The local GUI builds coordinate-only and supported non-polarizable force-field requests.",
     ),
     Refusal(CODE_CONFIGURATION, "A required launch-time program or parameter source is missing."),
     Refusal(CODE_INCOMPLETE, "The approved request is still missing a required value."),
@@ -412,6 +413,34 @@ def default_command(request: Mapping[str, Any], output: Path, config: ServerConf
     ]
 
 
+# What the OpenFF Sage writer imports in the GUI's own interpreter. It builds
+# the OpenMM system in-process for every engine, GROMACS-only output included,
+# and never uses the separately configured OpenMM interpreter.
+OPENFF_RUNTIME_MODULES = ("openff.toolkit", "openff.interchange", "openmm")
+
+
+def _python_imports(executable: str, *modules: str) -> bool:
+    """Whether one configured interpreter can import optional runtimes.
+
+    This probe runs before a job directory is reserved.  It uses an argument
+    array, inherits no browser-controlled path, captures all output and has a
+    short deadline so a broken environment cannot stall the local service.
+    The module names are constants of this module, never request values.
+    """
+    try:
+        result = subprocess.run(
+            [executable, "-c", f"import {', '.join(modules)}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 JobCommand = Callable[[Mapping[str, Any], Path], Sequence[str]]
 
 
@@ -592,10 +621,11 @@ class BuildJobs:
             return
         raise ToolError(
             "refused",
-            "the local GUI builds coordinate-only, CHARMM36 and GLYCAM requests; "
+            "the local GUI builds coordinate-only and supported non-polarizable requests; "
             f"this request asks for force field {force_field} and engines "
             f"{', '.join(engines) or 'none'}",
-            "choose none, CHARMM36 or GLYCAM, or run this request from the command line",
+            "choose a supported non-polarizable force field, or run this request from the "
+            "command line",
             CODE_COORDINATE_ONLY,
         )
 
@@ -612,6 +642,26 @@ class BuildJobs:
                 "install AmberTools or restart the GUI with --tleap-executable",
                 CODE_CONFIGURATION,
             )
+        if force_field == "openff" and not _python_imports(sys.executable, *OPENFF_RUNTIME_MODULES):
+            raise ToolError(
+                "refused",
+                "OpenFF Sage needs the Python environment running the GUI to import "
+                f"{', '.join(OPENFF_RUNTIME_MODULES)}",
+                "start the GUI from the environment created with environment-openff.yml",
+                CODE_CONFIGURATION,
+            )
+        # The OPLS OpenMM writer and LAMMPS converter run OpenMM in the
+        # configured interpreter, falling back to the GUI's own. GROMACS-only
+        # output does not need that optional runtime.
+        if force_field in {"opls-aa", "opls-aa-sei"} and {"openmm", "lammps"} & engines:
+            executable = self.config.openmm_python or sys.executable
+            if not _python_imports(executable, "openmm"):
+                raise ToolError(
+                    "refused",
+                    f"{force_field} OpenMM output needs an interpreter that can import openmm",
+                    "restart the GUI with --openmm-python pointing to that interpreter",
+                    CODE_CONFIGURATION,
+                )
         if "namd" in engines and self.config.charmm_parameter_file is None:
             raise ToolError(
                 "refused",
@@ -1137,7 +1187,11 @@ class BuildJobs:
         plus anything shaped like an absolute path. The launch's process ID is
         deliberately not scanned for. A bare integer carries no provenance on
         its own, and a report whose atom, chain or residue count happened to
-        equal it would have had its honest bundle refused. Paths recorded in a
+        equal it would have had its honest bundle refused. One piece of
+        path-shaped text is not local either: the standard interpreter line of
+        a generated runner, which is the same on every machine. Only that exact
+        first line is set aside; the identity scan still reads it, and the
+        path scan reads everything after it. Paths recorded in a
         report are removed by :class:`~cellulose_forge.mcp_server.core.
         Redactor` before it is staged, so this scan is the check on what that
         rewrite and the allowlist left, not the only defence.
@@ -1148,7 +1202,7 @@ class BuildJobs:
         text = content.decode("utf-8", errors="replace")
         if any(token in text for token in self._prohibited_tokens()):
             offending = "a local path or identity"
-        elif _ABSOLUTE_PATH.search(text):
+        elif _ABSOLUTE_PATH.search(_without_portable_interpreter_line(content)):
             offending = "an absolute local path"
         else:
             return
@@ -1426,6 +1480,25 @@ _ABSOLUTE_PATH = re.compile(
     rf"[A-Za-z]:[\\/](?:{_PATH_COMPONENT}[\\/])*{_PATH_COMPONENT}"
     rf"|/(?!/)(?:{_PATH_COMPONENT}/)+{_PATH_COMPONENT})"
 )
+
+
+# Interpreter lines that name no local location. A generated runner starts with
+# one so it can be executed directly; it is identical on every machine.
+PORTABLE_INTERPRETER_LINES = frozenset({b"#!/usr/bin/env python3"})
+
+
+def _without_portable_interpreter_line(content: bytes) -> str:
+    """The text the absolute-path scan reads for one bundle member.
+
+    The whole member, unless its first line is byte-for-byte a known portable
+    interpreter line ended by a newline; then that line alone is left out.
+    Anything appended to the line, a different interpreter, a carriage return
+    or the same text on a later line is scanned as usual.
+    """
+    first, newline, rest = content.partition(b"\n")
+    if newline and first in PORTABLE_INTERPRETER_LINES:
+        content = rest
+    return content.decode("utf-8", errors="replace")
 
 
 def _group_has_exited(group: int, grace: float) -> bool:

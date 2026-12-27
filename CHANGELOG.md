@@ -27,8 +27,14 @@ All notable changes to CelluloseForge are documented in this file.
   review, exact command-line preview, explicit build confirmation, progress,
   bounded logs, verified files, sanitized reports, manifests, download and
   deletion. Preflight creates no workspace; approved builds do. The first
-  controlled build milestone supports coordinate-only, CHARMM36 and GLYCAM;
-  other force fields remain explicitly refused.
+  controlled build milestone supports coordinate-only, CHARMM36, GLYCAM,
+  OpenFF Sage, OPLS-AA and OPLS-AA-SEI; optional Python runtimes are checked
+  before a job directory is reserved, in the interpreter the build will use
+  (OpenFF Sage runs entirely in the interpreter running the GUI);
+  other force fields remain explicitly refused. Bundles include the generated
+  `run_openmm.py`: its standard `#!/usr/bin/env python3` first line is
+  recognized as portable, while every other path-shaped text still withholds
+  the bundle.
 - `cellulose_forge.jobs`, the adapter-neutral build-job lifecycle behind the
   web interface's local builds. An approved request reserves an
   opaque, server-generated build directory and runs one bounded build at a

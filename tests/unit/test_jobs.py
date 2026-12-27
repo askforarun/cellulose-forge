@@ -24,7 +24,9 @@ from typing import Any
 import pytest
 
 from cellulose_forge import jobs as jobs_module
+from cellulose_forge import openmm as openmm_module
 from cellulose_forge.jobs import (
+    _ABSOLUTE_PATH,
     CANCELLED,
     CODE_ARTIFACT_LIMIT,
     CODE_ARTIFACT_UNSAFE,
@@ -42,6 +44,7 @@ from cellulose_forge.jobs import (
     MANIFEST_VERSION,
     MAXIMUM_ARTIFACTS,
     MAXIMUM_LOG_BYTES,
+    OPENFF_RUNTIME_MODULES,
     QUEUED,
     RUNNING,
     BuildJob,
@@ -49,6 +52,7 @@ from cellulose_forge.jobs import (
     BuildStateError,
     UnknownBuildError,
     _Bounded,
+    _without_portable_interpreter_line,
     request_fingerprint,
 )
 from cellulose_forge.mcp_server.core import ServerConfig, ToolError
@@ -289,40 +293,7 @@ def test_browsing_and_refusing_never_create_a_workspace(tmp_path: Path) -> None:
         assert not workspace.exists()
 
 
-@pytest.mark.parametrize(
-    "request_payload",
-    [
-        {
-            "allomorph": "I-beta",
-            "shape": "bulk",
-            "cells": [2, 2, 2],
-            "chain_boundary": "periodic",
-            "force_field": "opls-aa",
-            "engines": ["openmm"],
-        },
-        {
-            "allomorph": "I-beta",
-            "shape": "bulk",
-            "cells": [2, 2, 2],
-            "chain_boundary": "periodic",
-            "force_field": "openff",
-            "engines": ["openmm"],
-        },
-    ],
-)
-def test_force_field_requests_are_refused_with_a_stable_code(
-    tmp_path: Path, request_payload: dict[str, Any]
-) -> None:
-    workspace = tmp_path / "workspace"
-    with service(workspace) as service_jobs, pytest.raises(ToolError) as refused:
-        service_jobs.create_build(request_payload)
-
-    assert refused.value.code == CODE_COORDINATE_ONLY
-    assert "command line" in str(refused.value.fix)
-    assert not workspace.exists()
-
-
-@pytest.mark.parametrize("force_field", ["charmm36", "glycam"])
+@pytest.mark.parametrize("force_field", ["charmm36", "glycam", "openff", "opls-aa", "opls-aa-sei"])
 def test_supported_force_field_requests_enter_the_same_job_lifecycle(
     tmp_path: Path, force_field: str
 ) -> None:
@@ -337,6 +308,138 @@ def test_supported_force_field_requests_enter_the_same_job_lifecycle(
 
     assert built["state"] == COMPLETED
     assert built["request"]["force_field"] == force_field
+
+
+def test_polarizable_request_remains_outside_the_local_gui(tmp_path: Path) -> None:
+    request = {
+        "allomorph": "I-beta",
+        "shape": "slab",
+        "face": [1, 1, 0],
+        "chains_per_layer": 4,
+        "layers": 2,
+        "degree_polymerization": 4,
+        "chain_boundary": "finite",
+        "padding_longitudinal": 12,
+        "force_field": "charmm-drude",
+        "engines": ["openmm"],
+    }
+    workspace = tmp_path / "workspace"
+    with service(workspace, builder=artifacts(["structure.pdb"])) as jobs:
+        with pytest.raises(ToolError) as refused:
+            jobs.create_build(request)
+
+    assert refused.value.code == CODE_COORDINATE_ONLY
+    assert not workspace.exists()
+
+
+OTHER_PYTHON = "/configured/openmm/python"
+
+
+@pytest.mark.parametrize(
+    ("force_field", "engines", "working", "message"),
+    [
+        # OpenFF runs in the GUI's interpreter for every engine; a separately
+        # configured OpenMM interpreter does not help it.
+        ("openff", ["gromacs"], {OTHER_PYTHON}, "openff.toolkit"),
+        ("openff", ["openmm"], {OTHER_PYTHON}, "openff.toolkit"),
+        # OPLS OpenMM output runs in the configured interpreter.
+        ("opls-aa", ["openmm"], {sys.executable}, "import openmm"),
+        ("opls-aa-sei", ["openmm"], {sys.executable}, "import openmm"),
+        ("opls-aa", ["lammps"], {sys.executable}, "import openmm"),
+    ],
+)
+def test_optional_python_runtimes_are_refused_before_reservation(  # noqa: PLR0913
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    force_field: str,
+    engines: list[str],
+    working: set[str],
+    message: str,
+) -> None:
+    monkeypatch.setattr(jobs_module, "_python_imports", lambda python, *_modules: python in working)
+    config = ServerConfig(workspace=tmp_path / "workspace", openmm_python=OTHER_PYTHON)
+    jobs = BuildJobs(config)
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": force_field,
+        "engines": engines,
+    }
+    try:
+        with pytest.raises(ToolError) as refused:
+            jobs.create_build(request)
+    finally:
+        jobs.shutdown(wait=False)
+
+    assert refused.value.code == CODE_CONFIGURATION
+    assert message in str(refused.value.message)
+    assert not config.workspace.exists()
+
+
+@pytest.mark.parametrize(
+    ("force_field", "engines", "openmm_python", "expected"),
+    [
+        ("openff", ["gromacs"], OTHER_PYTHON, [(sys.executable, OPENFF_RUNTIME_MODULES)]),
+        ("openff", ["openmm"], OTHER_PYTHON, [(sys.executable, OPENFF_RUNTIME_MODULES)]),
+        ("opls-aa", ["openmm"], OTHER_PYTHON, [(OTHER_PYTHON, ("openmm",))]),
+        ("opls-aa-sei", ["openmm"], None, [(sys.executable, ("openmm",))]),
+        ("opls-aa", ["gromacs", "lammps"], OTHER_PYTHON, [(OTHER_PYTHON, ("openmm",))]),
+        ("charmm36", ["gromacs"], OTHER_PYTHON, []),
+    ],
+)
+def test_each_runtime_probe_asks_the_interpreter_the_build_will_use(  # noqa: PLR0913
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    force_field: str,
+    engines: list[str],
+    openmm_python: str | None,
+    expected: list[tuple[str, tuple[str, ...]]],
+) -> None:
+    probes: list[tuple[str, tuple[str, ...]]] = []
+
+    def record(python: str, *modules: str) -> bool:
+        probes.append((python, modules))
+        return True
+
+    monkeypatch.setattr(jobs_module, "_python_imports", record)
+    config = ServerConfig(workspace=tmp_path / "workspace", openmm_python=openmm_python)
+    jobs = BuildJobs(config)
+    request = {**BULK, "chain_boundary": "periodic", "force_field": force_field}
+    try:
+        jobs._refuse_missing_configuration({**request, "engines": engines})
+    finally:
+        jobs.shutdown(wait=False)
+
+    assert probes == expected
+
+
+def test_the_runtime_probe_reports_real_imports() -> None:
+    assert jobs_module._python_imports(sys.executable, "json", "pathlib")
+    assert not jobs_module._python_imports(sys.executable, "json", "cellulose_forge_no_such_module")
+    assert not jobs_module._python_imports("cellulose-forge-test-missing-python", "json")
+
+
+@pytest.mark.parametrize("force_field", ["opls-aa", "opls-aa-sei"])
+@pytest.mark.parametrize("engine", ["gromacs"])
+def test_self_contained_opls_outputs_need_no_optional_python_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    force_field: str,
+    engine: str,
+) -> None:
+    monkeypatch.setattr(jobs_module, "_python_imports", lambda *_args: False)
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": force_field,
+        "engines": [engine],
+    }
+    with service(tmp_path / "workspace", builder=artifacts(["structure.pdb"])) as jobs:
+        built = finished(jobs, request)
+
+    assert built["state"] == COMPLETED
 
 
 def test_real_glycam_build_is_refused_before_reservation_without_tleap(tmp_path: Path) -> None:
@@ -902,6 +1005,59 @@ def test_arbitrary_posix_roots_are_refused_from_bundles(tmp_path: Path, local_pa
         built = finished(jobs, UNIT_CELL)
 
     assert built["state"] == COMPLETED
+    assert built["bundle"]["code"] == CODE_BUNDLE_LOCAL_PATH
+
+
+RUNNER_LINE = "#!/usr/bin/env python3"
+
+
+def test_a_generated_runner_with_the_standard_interpreter_line_bundles(tmp_path: Path) -> None:
+    runner = f"{RUNNER_LINE}\nimport openmm\n"
+    with service(tmp_path / "workspace", builder=artifacts(["structure.pdb"], runner)) as jobs:
+        built = finished(jobs, UNIT_CELL)
+
+        assert built["state"] == COMPLETED
+        assert built["download_available"] is True
+        with zipfile.ZipFile(jobs.build_download(built["build_id"]).path) as archive:
+            assert archive.read("structure.pdb").decode("utf-8") == runner
+
+
+def test_the_real_openmm_runner_template_passes_the_bundle_scan() -> None:
+    rendered = openmm_module._RUNNER.encode("utf-8")
+    assert rendered.startswith(RUNNER_LINE.encode() + b"\n")
+    assert not _ABSOLUTE_PATH.search(_without_portable_interpreter_line(rendered))
+    # The pattern itself is unchanged: it still sees the line when asked to.
+    assert _ABSOLUTE_PATH.search(rendered.decode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"{RUNNER_LINE} /srv/project/tool.py\nprint()\n",  # text appended to the line
+        "#!/srv/envs/forge/bin/python\nprint()\n",  # an interpreter at a local path
+        "#!/usr/bin/env python\nprint()\n",  # not the listed line
+        f"{RUNNER_LINE}\r\nprint()\n",  # carriage return
+        f"print()\n{RUNNER_LINE}\n",  # the same text on a later line
+        f"{RUNNER_LINE}\nLOADER = '/usr/bin/env'\n",  # the same path in the body
+        f"{RUNNER_LINE}\nopen('/srv/project/file.prm')\n",  # a local path after the line
+        f" {RUNNER_LINE}\nprint()\n",  # leading whitespace
+        RUNNER_LINE,  # no terminating newline
+    ],
+)
+def test_only_the_exact_first_interpreter_line_is_set_aside(tmp_path: Path, content: str) -> None:
+    with service(tmp_path / "workspace", builder=artifacts(["structure.pdb"], content)) as jobs:
+        built = finished(jobs, UNIT_CELL)
+
+    assert built["state"] == COMPLETED
+    assert built["bundle"]["code"] == CODE_BUNDLE_LOCAL_PATH
+
+
+def test_an_identity_on_the_interpreter_line_is_still_refused(tmp_path: Path) -> None:
+    # The identity scan reads the whole member, first line included.
+    content = f"{RUNNER_LINE}\n# written under {Path.home()}\n"
+    with service(tmp_path / "workspace", builder=artifacts(["structure.pdb"], content)) as jobs:
+        built = finished(jobs, UNIT_CELL)
+
     assert built["bundle"]["code"] == CODE_BUNDLE_LOCAL_PATH
 
 

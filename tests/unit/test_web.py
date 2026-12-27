@@ -124,7 +124,7 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert "innerHTML" not in javascript.text
         assert "textContent" in javascript.text
         assert "reviewedRequest" in javascript.text
-        assert "GUI builds support none, CHARMM36 and GLYCAM" in javascript.text
+        assert "'none', 'charmm36', 'glycam', 'openff', 'opls-aa', 'opls-aa-sei'" in javascript.text
         assert "setTimeout(refreshBuild, 750)" in javascript.text
         assert "setTimeout(refreshBuild, 2000)" in javascript.text
         assert "/api/v1/builds/${activeBuildId}/download" in javascript.text
@@ -742,10 +742,14 @@ def test_build_endpoints_return_stable_codes_without_local_detail(tmp_path: Path
                 headers=mutation_headers(),
                 json={
                     "allomorph": "I-beta",
-                    "shape": "bulk",
-                    "cells": [2, 2, 2],
-                    "chain_boundary": "periodic",
-                    "force_field": "opls-aa",
+                    "shape": "slab",
+                    "face": [1, 1, 0],
+                    "chains_per_layer": 4,
+                    "layers": 2,
+                    "degree_polymerization": 4,
+                    "chain_boundary": "finite",
+                    "padding_longitudinal": 12,
+                    "force_field": "charmm-drude",
                     "engines": ["openmm"],
                 },
             )

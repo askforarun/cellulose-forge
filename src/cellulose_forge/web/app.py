@@ -1013,7 +1013,9 @@ const renderReview = (payload, responseOk = true) => {
     placeholders.replaceChildren();
     payload.cli.placeholders.forEach((item) => appendDefinition(placeholders, item.token, item.note));
   }
-  const guiForceFields = new Set(['none', 'charmm36', 'glycam']);
+  const guiForceFields = new Set([
+    'none', 'charmm36', 'glycam', 'openff', 'opls-aa', 'opls-aa-sei'
+  ]);
   const forceField = payload.request?.force_field || 'none';
   const guiBuildable = guiForceFields.has(forceField);
   reviewedRequest = status === 'ok' ? payload.request : null;
@@ -1022,7 +1024,7 @@ const renderReview = (payload, responseOk = true) => {
   build.disabled = !(status === 'ok' && guiBuildable);
   build.textContent = guiBuildable
     ? (forceField === 'none' ? 'Build coordinate structure' : `Build ${forceField.toUpperCase()} system`)
-    : 'GUI builds support none, CHARMM36 and GLYCAM';
+    : 'This workflow is available through the command line';
   document.getElementById('build-confirmation').hidden = true;
 };
 
