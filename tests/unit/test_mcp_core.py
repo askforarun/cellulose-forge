@@ -1429,7 +1429,7 @@ def test_macos_process_identity_is_locale_and_timezone_invariant(
     monkeypatch.setattr(core.Path, "is_file", lambda _path: False)
     monkeypatch.setattr(core.subprocess, "run", fake_run)
 
-    assert core._process_identity(123) == "Mon Nov 16 17:43:21 2026"
+    assert core.process_identity(123) == "Mon Nov 16 17:43:21 2026"
     assert captured["env"]["LC_ALL"] == "C"
     assert captured["env"]["TZ"] == "UTC"
 

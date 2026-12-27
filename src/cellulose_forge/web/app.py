@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import secrets
@@ -12,10 +13,11 @@ import socket
 import threading
 import webbrowser
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
 from cellulose_forge import __version__
+from cellulose_forge.jobs import BuildJobs, BuildStateError, UnknownBuildError
 from cellulose_forge.limitations import limitations_for
 from cellulose_forge.mcp_server.core import (
     ServerConfig,
@@ -74,8 +76,11 @@ def _declared_length_error(content_length: str | None) -> ToolError | None:
     if not content_length.isascii() or not content_length.isdigit():
         return ToolError("refused", "Content-Length must be a non-negative integer")
     # Compare digit counts first so an enormous header is never converted.
-    if len(content_length.lstrip("0")) > len(str(MAX_REQUEST_BODY_BYTES)) or (
-        int(content_length) > MAX_REQUEST_BODY_BYTES
+    significant = content_length.lstrip("0")
+    if not significant:
+        return None
+    if len(significant) > len(str(MAX_REQUEST_BODY_BYTES)) or (
+        int(significant) > MAX_REQUEST_BODY_BYTES
     ):
         return RequestBodyTooLargeError()
     return None
@@ -113,16 +118,62 @@ def _secure_equal(left: str, right: str) -> bool:
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
-def _require_web() -> tuple[Any, Any, Any, Any, Any, Any]:
+class WebRuntime(NamedTuple):
+    """The optional web dependencies, imported only when the GUI is used."""
+
+    fastapi: Any
+    request: Any
+    html: Any
+    json: Any
+    redirect: Any
+    file: Any
+    uvicorn: Any
+
+
+def _require_web() -> WebRuntime:
     try:
         import uvicorn  # noqa: PLC0415
         from fastapi import FastAPI, Request  # noqa: PLC0415
-        from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse  # noqa: PLC0415
+        from fastapi.responses import (  # noqa: PLC0415
+            FileResponse,
+            HTMLResponse,
+            JSONResponse,
+            RedirectResponse,
+        )
     except ImportError as error:  # pragma: no cover - exercised in a clean install test
         raise ImportError(
             "the local GUI dependencies are missing; install cellulose-forge[web]"
         ) from error
-    return FastAPI, Request, HTMLResponse, JSONResponse, RedirectResponse, uvicorn
+    return WebRuntime(
+        FastAPI, Request, HTMLResponse, JSONResponse, RedirectResponse, FileResponse, uvicorn
+    )
+
+
+# How a stable refusal becomes an HTTP status. Everything else is a 422 so a
+# browser can show the code and fix without guessing from the status alone.
+def _error_status(error: ToolError) -> int:
+    if isinstance(error, RequestBodyTooLargeError):
+        return 413
+    if isinstance(error, UnknownBuildError):
+        return 404
+    if isinstance(error, BuildStateError):
+        return 409
+    return 422 if error.status == "refused" else 500
+
+
+def _error_payload(error: ToolError) -> dict[str, Any]:
+    """The shared error envelope: a stable code, a message and a fix.
+
+    The message and fix come from the shared validators and the job service,
+    which redact local paths; no traceback, command line or environment value
+    is ever placed here.
+    """
+    return {
+        "status": error.status,
+        "message": error.message,
+        "fix": error.fix,
+        "code": error.code,
+    }
 
 
 @dataclass
@@ -210,8 +261,8 @@ def _page(csrf_token: str) -> str:
           <h1 id="page-title">Configure a scientific build.</h1>
           <p class="lede">Configure cellulose, chitin and mannan systems through one
           capability-aware scientific workspace.</p>
-          <div class="release-note"><span>Preview</span>
-            This first slice is read-only. No scientific build can run yet.</div>
+          <div class="release-note"><span>Local build</span>
+            Coordinate-only structures can be built here after deterministic review.</div>
         </div>
         <figure class="structure-preview">
           <div class="preview-toolbar"><span>Structure preview</span><span>Coming next</span></div>
@@ -273,10 +324,45 @@ def _page(csrf_token: str) -> str:
               <dl id="cli-placeholders" class="placeholder-list"></dl>
             </section>
             <button id="build-next" class="primary-action" type="button" disabled>
-              Build — available in the next milestone
+              Build coordinate structure
             </button>
+            <div id="build-confirmation" class="build-confirmation" hidden>
+              <h3>Confirm local build</h3>
+              <p>CelluloseForge will create a new isolated job in the configured local
+                workspace. Existing builds are never overwritten.</p>
+              <div class="confirmation-actions">
+                <button id="confirm-build" class="primary-action" type="button">Confirm build</button>
+                <button id="cancel-confirmation" class="secondary-action" type="button">Go back</button>
+              </div>
+            </div>
           </div>
         </section>
+      </section>
+      <section id="build-results" class="panel results-panel" aria-labelledby="results-heading" hidden>
+        <div class="panel-heading"><div><p class="section-kicker">STEPS 3-4 · BUILD AND INSPECT</p>
+          <h2 id="results-heading">Local build</h2></div>
+          <span id="job-badge" class="review-badge">Queued</span></div>
+        <p id="job-message" class="panel-intro" role="status" aria-live="polite"></p>
+        <dl id="job-summary" class="job-summary"></dl>
+        <div class="job-actions">
+          <button id="cancel-job" class="secondary-action" type="button" hidden>Cancel build</button>
+          <a id="download-job" class="primary-action link-action" href="#" target="_blank"
+            rel="noopener" hidden>Download verified ZIP</a>
+          <button id="delete-job" class="danger-action" type="button" hidden>Delete local build</button>
+        </div>
+        <div class="result-grid">
+          <section aria-labelledby="files-heading"><h3 id="files-heading">Verified files</h3>
+            <div class="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
+              <tbody id="job-files"></tbody></table></div></section>
+          <section aria-labelledby="log-heading"><div class="review-section-heading">
+            <h3 id="log-heading">Bounded build log</h3>
+            <button id="refresh-job" class="text-action" type="button">Refresh</button></div>
+            <pre id="job-log" class="job-log" tabindex="0">Waiting for the builder…</pre></section>
+        </div>
+        <details id="report-details" hidden><summary>Sanitized build report</summary>
+          <pre id="job-report" class="json-result" tabindex="0"></pre></details>
+        <details id="manifest-details" hidden><summary>Reproducibility manifest</summary>
+          <pre id="job-manifest" class="json-result" tabindex="0"></pre></details>
       </section>
       <section class="panel" aria-labelledby="capabilities-heading">
         <div class="panel-heading">
@@ -425,12 +511,14 @@ h2 { margin: 0; font-size: clamp(1.4rem, 2.2vw, 2rem); letter-spacing: -.025em; 
 .advanced-fields summary { cursor: pointer; color: #b7c1d0; font-weight: 750; }
 .form-actions { display: flex; gap: .7rem; margin-top: 1.3rem; }
 button { font: inherit; }
-.primary-action, .secondary-action, .text-action { border-radius: 10px; padding: .7rem .95rem;
+.primary-action, .secondary-action, .text-action, .danger-action { border-radius: 10px; padding: .7rem .95rem;
   cursor: pointer; font-weight: 800; }
 .primary-action { border: 1px solid #70e8c1; color: #071510; background: var(--accent); }
 .secondary-action { border: 1px solid #3b4d65; color: #b8c4d4; background: #131e2d; }
 .text-action { border: 0; color: #91caff; background: transparent; padding: .3rem; }
+.danger-action { border: 1px solid #87404a; color: #ffc1c8; background: #321a20; }
 .primary-action:disabled { cursor: not-allowed; opacity: .5; }
+.link-action { display: inline-block; text-decoration: none; }
 .review-empty { min-height: 220px; display: grid; place-content: center; text-align: center;
   color: #8291a6; }
 .review-empty strong { color: #d5ddea; font-size: 1.05rem; }
@@ -454,6 +542,32 @@ button { font: inherit; }
 .placeholder-list { margin: .5rem 0 1rem; }
 .placeholder-list dt { color: #91caff; font-family: ui-monospace, monospace; font-size: .7rem; }
 .placeholder-list dd { color: #8f9db1; margin: .15rem 0 .6rem; font-size: .72rem; line-height: 1.4; }
+.build-confirmation { margin-top: 1rem; border: 1px solid #38725f; background: #0d201a;
+  border-radius: 12px; padding: 1rem; }
+.build-confirmation h3 { color: #b9f2df; margin-top: 0; }
+.build-confirmation p { color: #9ab9ad; font-size: .8rem; line-height: 1.5; }
+.confirmation-actions, .job-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1rem; }
+.results-panel { scroll-margin-top: 90px; }
+.job-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem;
+  margin: 1rem 0; }
+.job-summary div { border: 1px solid #29394f; background: #0e1724; border-radius: 10px;
+  padding: .75rem; }
+.job-summary dt { color: #8fa0b6; font-size: .68rem; text-transform: uppercase;
+  letter-spacing: .07em; }
+.job-summary dd { color: #d8e0eb; margin: .3rem 0 0; font-size: .82rem; overflow-wrap: anywhere; }
+.result-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 1rem; margin-top: 1.2rem; }
+.result-grid h3, .results-panel details summary { color: #b9c5d5; font-size: .82rem; }
+.table-wrap { overflow-x: auto; border: 1px solid #29394f; border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; min-width: 520px; }
+th, td { padding: .62rem .7rem; border-bottom: 1px solid #26364c; text-align: left;
+  font-size: .72rem; }
+th { color: #91a1b7; background: #101a28; } td { color: #d1d9e4; }
+td code { color: #9dc8ff; font-size: .66rem; }
+.job-log, .json-result { min-height: 180px; max-height: 360px; overflow: auto; white-space: pre-wrap;
+  overflow-wrap: anywhere; color: #cfe8df; background: #08120f; border: 1px solid #24473c;
+  border-radius: 10px; padding: .8rem; font-size: .72rem; line-height: 1.5; }
+.results-panel details { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .8rem; }
+.results-panel details summary { cursor: pointer; font-weight: 750; }
 .filter { color: #8f9db1; font-size: .75rem; font-weight: 700; }
 .filter select { display: block; min-width: 180px; margin-top: .4rem; color: var(--ink);
   background: #0c1420; border: 1px solid #35465d; border-radius: 10px;
@@ -493,7 +607,8 @@ button { font: inherit; }
   .app-shell { grid-template-columns: 1fr; } .workflow { display: none; }
   .hero { grid-template-columns: 1fr; } .structure-preview { min-height: 330px; }
   .capability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .builder-grid { grid-template-columns: 1fr; } .review-panel { position: static; }
+  .builder-grid, .result-grid { grid-template-columns: 1fr; } .review-panel { position: static; }
+  .job-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 620px) {
   .topbar { padding: 0 1rem; } .session-state { font-size: 0; padding: .7rem; }
@@ -506,6 +621,7 @@ button { font: inherit; }
   .panel-heading { align-items: stretch; flex-direction: column; }
   .filter select { width: 100%; } .panel { padding: 1rem; border-radius: 16px; }
   .form-grid, .form-grid-base { grid-template-columns: 1fr; }
+  .job-summary { grid-template-columns: 1fr; }
 }
 """
 
@@ -526,6 +642,9 @@ let capabilityRows = [];
 let capabilityAllomorphs = {};
 let requestSchema = {properties: {}};
 let requestFormModel = {shapes: {}};
+let reviewedRequest = null;
+let activeBuildId = null;
+let buildPollTimer = null;
 const fieldLabels = {
   cells: 'Unit-cell repeats (a b c)', face: 'Surface face (h k l)', layers: 'Layers',
   chains_per_layer: 'Chains per layer', degree_polymerization: 'Degree of polymerization',
@@ -539,6 +658,23 @@ const fieldLabels = {
 };
 const restraintFields = ['restrain_chains', 'restrain_layers', 'restrain_atom_names',
   'restraint_force'];
+const csrfToken = () => document.querySelector('meta[name="cellulose-forge-csrf"]').content;
+const mutationHeaders = () => ({
+  'Content-Type': 'application/json', 'X-CelluloseForge-CSRF': csrfToken()
+});
+const setWorkflowStep = (active) => {
+  document.querySelectorAll('.workflow li').forEach((item, index) => {
+    item.classList.toggle('active', index === active);
+    if (index === active) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  });
+};
+const formatBytes = (bytes) => {
+  if (!Number.isFinite(bytes)) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+};
 const renderCapabilities = (polymer = 'all') => {
   const target = document.getElementById('capabilities');
   target.replaceChildren();
@@ -760,11 +896,7 @@ const appendDefinition = (target, name, value) => {
 };
 
 const renderReview = (payload, responseOk = true) => {
-  document.querySelectorAll('.workflow li').forEach((item, index) => {
-    item.classList.toggle('active', index === 1);
-    if (index === 1) item.setAttribute('aria-current', 'step');
-    else item.removeAttribute('aria-current');
-  });
+  setWorkflowStep(1);
   document.getElementById('review-empty').hidden = true;
   const result = document.getElementById('review-result');
   result.hidden = false;
@@ -804,7 +936,16 @@ const renderReview = (payload, responseOk = true) => {
     placeholders.replaceChildren();
     payload.cli.placeholders.forEach((item) => appendDefinition(placeholders, item.token, item.note));
   }
-  document.getElementById('build-next').dataset.ready = String(status === 'ok');
+  const coordinateOnly = payload.request?.force_field === 'none'
+    && !(payload.request?.engines || []).length;
+  reviewedRequest = status === 'ok' ? payload.request : null;
+  const build = document.getElementById('build-next');
+  build.dataset.ready = String(status === 'ok' && coordinateOnly);
+  build.disabled = !(status === 'ok' && coordinateOnly);
+  build.textContent = coordinateOnly
+    ? 'Build coordinate structure'
+    : 'GUI builds are coordinate-only for now';
+  document.getElementById('build-confirmation').hidden = true;
 };
 
 const checkRequest = async (event) => {
@@ -814,10 +955,7 @@ const checkRequest = async (event) => {
   button.textContent = 'Checking…';
   try {
     const response = await fetch('/api/v1/requests/validate', {
-      method: 'POST', headers: {
-        'Content-Type': 'application/json',
-        'X-CelluloseForge-CSRF': document.querySelector('meta[name="cellulose-forge-csrf"]').content
-      }, body: JSON.stringify(collectRequest())
+      method: 'POST', headers: mutationHeaders(), body: JSON.stringify(collectRequest())
     });
     const payload = await response.json();
     renderReview(payload, response.ok);
@@ -827,6 +965,153 @@ const checkRequest = async (event) => {
     button.disabled = false;
     button.textContent = 'Check request';
   }
+};
+
+const requestJSON = async (path, options = {}) => {
+  const response = await fetch(path, options);
+  const payload = await response.json();
+  if (!response.ok) {
+    const detail = `${payload.code ? `${payload.code}: ` : ''}${payload.message || response.statusText}`;
+    throw new Error(payload.fix ? `${detail} ${payload.fix}` : detail);
+  }
+  return payload;
+};
+
+const appendSummary = (target, term, value) => {
+  const group = node('div');
+  group.append(node('dt', '', term), node('dd', '', value ?? '—'));
+  target.append(group);
+};
+
+const renderJobFiles = (files) => {
+  const target = document.getElementById('job-files');
+  target.replaceChildren();
+  (files || []).forEach((file) => {
+    const row = node('tr');
+    row.append(node('td', '', file.name), node('td', '', formatBytes(file.bytes)));
+    const checksum = node('td');
+    checksum.append(node('code', '', file.sha256));
+    row.append(checksum);
+    target.append(row);
+  });
+  if (!(files || []).length) {
+    const row = node('tr');
+    const empty = node('td', '', 'Verified files will appear after a successful build.');
+    empty.colSpan = 3;
+    row.append(empty); target.append(row);
+  }
+};
+
+const loadJobDetails = async (buildId) => {
+  const [report, manifest] = await Promise.all([
+    requestJSON(`/api/v1/builds/${buildId}/report`),
+    requestJSON(`/api/v1/builds/${buildId}/manifest`)
+  ]);
+  document.getElementById('job-report').textContent = JSON.stringify(report.report, null, 2);
+  document.getElementById('report-details').hidden = false;
+  document.getElementById('job-manifest').textContent = JSON.stringify(manifest, null, 2);
+  document.getElementById('manifest-details').hidden = false;
+};
+
+const refreshBuild = async () => {
+  if (!activeBuildId) return;
+  try {
+    const payload = await requestJSON(`/api/v1/builds/${activeBuildId}`);
+    const state = payload.state;
+    setWorkflowStep(state === 'completed' ? 3 : 2);
+    const badge = document.getElementById('job-badge');
+    badge.className = `review-badge ${state === 'completed' ? 'ok'
+      : state === 'queued' || state === 'running' ? 'incomplete' : 'refused'}`;
+    badge.textContent = state[0].toUpperCase() + state.slice(1);
+    document.getElementById('job-message').textContent = payload.message
+      || (state === 'completed' ? 'Build completed and artifacts were verified.'
+        : state === 'running' ? 'CelluloseForge is constructing the requested structure.'
+          : state === 'queued' ? 'The build is waiting for the local worker.'
+            : 'The build did not complete.');
+    const summary = document.getElementById('job-summary');
+    summary.replaceChildren();
+    appendSummary(summary, 'Build ID', payload.build_id);
+    appendSummary(summary, 'State', state);
+    appendSummary(summary, 'Atoms', payload.atoms);
+    appendSummary(summary, 'Completed', payload.completed_at);
+    renderJobFiles(payload.files);
+    const log = await requestJSON(`/api/v1/builds/${activeBuildId}/log`);
+    document.getElementById('job-log').textContent = log.log || 'No builder output yet.';
+    const active = state === 'queued' || state === 'running';
+    document.getElementById('cancel-job').hidden = !active;
+    const download = document.getElementById('download-job');
+    download.hidden = !payload.download_available;
+    download.href = payload.download_available
+      ? `/api/v1/builds/${activeBuildId}/download` : '#';
+    document.getElementById('delete-job').hidden = active;
+    if (state === 'completed') {
+      await loadJobDetails(activeBuildId);
+    }
+    if (active) {
+      clearTimeout(buildPollTimer);
+      buildPollTimer = setTimeout(refreshBuild, 750);
+    } else {
+      clearTimeout(buildPollTimer);
+      buildPollTimer = null;
+    }
+  } catch (error) {
+    clearTimeout(buildPollTimer);
+    document.getElementById('job-message').textContent = `${String(error)} Retrying automatically…`;
+    buildPollTimer = activeBuildId ? setTimeout(refreshBuild, 2000) : null;
+  }
+};
+
+const startBuild = async () => {
+  if (!reviewedRequest) return;
+  const button = document.getElementById('confirm-build');
+  button.disabled = true;
+  button.textContent = 'Starting…';
+  try {
+    const payload = await requestJSON('/api/v1/builds', {
+      method: 'POST', headers: mutationHeaders(), body: JSON.stringify(reviewedRequest)
+    });
+    activeBuildId = payload.build_id;
+    document.getElementById('build-confirmation').hidden = true;
+    document.getElementById('build-results').hidden = false;
+    document.getElementById('report-details').hidden = true;
+    document.getElementById('manifest-details').hidden = true;
+    document.getElementById('job-message').textContent = payload.reused
+      ? 'An identical local build already exists; opening it.'
+      : 'The approved request was reserved safely.';
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('build-results').scrollIntoView({
+      behavior: reducedMotion ? 'auto' : 'smooth', block: 'start'
+    });
+    await refreshBuild();
+  } catch (error) {
+    document.getElementById('review-message').className = 'review-message error';
+    document.getElementById('review-message').textContent = String(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Confirm build';
+  }
+};
+
+const cancelBuild = async () => {
+  if (!activeBuildId) return;
+  await requestJSON(`/api/v1/builds/${activeBuildId}/cancel`, {
+    method: 'POST', headers: mutationHeaders(), body: '{}'
+  });
+  await refreshBuild();
+};
+
+const deleteBuild = async () => {
+  if (!activeBuildId) return;
+  const buildId = activeBuildId;
+  await requestJSON(`/api/v1/builds/${buildId}`, {
+    method: 'DELETE', headers: mutationHeaders(), body: '{}'
+  });
+  activeBuildId = null;
+  clearTimeout(buildPollTimer);
+  buildPollTimer = null;
+  document.getElementById('build-results').hidden = true;
+  setWorkflowStep(1);
+  document.getElementById('review-message').textContent = 'The local build was deleted. The reviewed request can be built again.';
 };
 const receiveLimitations = (payload) => {
   const target = document.getElementById('limitations');
@@ -872,25 +1157,54 @@ document.getElementById('field-force-field').addEventListener('change', () => {
   updateEngines(); updateChainBoundaries();
 });
 document.getElementById('build-form').addEventListener('submit', checkRequest);
+document.getElementById('build-form').addEventListener('input', () => {
+  if (!reviewedRequest) return;
+  reviewedRequest = null;
+  const build = document.getElementById('build-next');
+  build.disabled = true;
+  build.textContent = 'Check request again before building';
+  document.getElementById('build-confirmation').hidden = true;
+});
 document.getElementById('build-form').addEventListener('reset', () => {
   setTimeout(() => {
     initializeForm();
-    document.querySelectorAll('.workflow li').forEach((item, index) => {
-      item.classList.toggle('active', index === 0);
-      if (index === 0) item.setAttribute('aria-current', 'step');
-      else item.removeAttribute('aria-current');
-    });
+    reviewedRequest = null;
+    setWorkflowStep(0);
     document.getElementById('review-empty').hidden = false;
     document.getElementById('review-result').hidden = true;
+    document.getElementById('build-confirmation').hidden = true;
     const badge = document.getElementById('review-badge');
     badge.className = 'review-badge'; badge.textContent = 'Not checked';
   }, 0);
 });
+document.getElementById('build-next').addEventListener('click', () => {
+  if (!reviewedRequest) return;
+  document.getElementById('build-confirmation').hidden = false;
+  document.getElementById('confirm-build').focus();
+});
+document.getElementById('cancel-confirmation').addEventListener('click', () => {
+  document.getElementById('build-confirmation').hidden = true;
+  document.getElementById('build-next').focus();
+});
+document.getElementById('confirm-build').addEventListener('click', startBuild);
+document.getElementById('refresh-job').addEventListener('click', refreshBuild);
+document.getElementById('cancel-job').addEventListener('click', async () => {
+  try { await cancelBuild(); }
+  catch (error) { document.getElementById('job-message').textContent = String(error); }
+});
+document.getElementById('delete-job').addEventListener('click', async () => {
+  try { await deleteBuild(); }
+  catch (error) { document.getElementById('job-message').textContent = String(error); }
+});
 document.getElementById('copy-command').addEventListener('click', async () => {
   const command = document.getElementById('cli-command').textContent;
-  await navigator.clipboard.writeText(command);
   const button = document.getElementById('copy-command');
-  button.textContent = 'Copied';
+  try {
+    await navigator.clipboard.writeText(command);
+    button.textContent = 'Copied';
+  } catch (_error) {
+    button.textContent = 'Copy unavailable';
+  }
   setTimeout(() => { button.textContent = 'Copy'; }, 1500);
 });
 """
@@ -901,17 +1215,22 @@ def create_app(  # noqa: PLR0915
     *,
     port: int = DEFAULT_GUI_PORT,
     security: WebSecurity | None = None,
+    jobs: BuildJobs | None = None,
 ) -> Any:
-    """Create the authenticated, loopback-only web application."""
-    fastapi_type, _request_type, html_response, json_response, redirect_response, _uvicorn = (
-        _require_web()
-    )
+    """Create the authenticated, loopback-only web application.
+
+    The build endpoints are thin: every lifecycle rule, refusal code and path
+    check belongs to :class:`~cellulose_forge.jobs.BuildJobs`, so this layer
+    only maps HTTP methods onto it and renders the shared error envelope.
+    """
+    runtime = _require_web()
+    html_response, json_response, redirect_response = runtime.html, runtime.json, runtime.redirect
     if not 1 <= port <= MAX_PORT:
         raise ValueError("GUI port must be from 1 through 65535")
     session = security or WebSecurity(port=port)
     if session.port != port:
         raise ValueError("security port must match the application port")
-    app = fastapi_type(
+    app = runtime.fastapi(
         title="CelluloseForge local GUI",
         version=__version__,
         docs_url=None,
@@ -919,6 +1238,9 @@ def create_app(  # noqa: PLR0915
         openapi_url=None,
     )
     app.state.server_config = config
+    # Constructing the job service recovers interrupted builds but creates
+    # nothing: a launch that is only browsed leaves no workspace behind.
+    app.state.jobs = jobs if jobs is not None else BuildJobs(config)
     app.state.security = session
 
     @app.middleware("http")  # type: ignore[untyped-decorator]
@@ -1065,9 +1387,15 @@ def create_app(  # noqa: PLR0915
         ]
         return {"status": "ok", "limits": rows}
 
+    def refused(error: ToolError) -> Any:
+        return json_response(_error_payload(error), status_code=_error_status(error))
+
+    async def read_body(request: Any) -> dict[str, Any]:
+        return await _read_json_object(request)
+
     async def validate_request(request: Any) -> Any:
         try:
-            body = await _read_json_object(request)
+            body = await read_body(request)
             return review_build_request(body)
         except ValueError as error:
             return json_response(
@@ -1075,19 +1403,87 @@ def create_app(  # noqa: PLR0915
                 status_code=400,
             )
         except ToolError as error:
-            status_code = 413 if isinstance(error, RequestBodyTooLargeError) else 422
-            return json_response(
-                {
-                    "status": error.status,
-                    "message": error.message,
-                    "fix": error.fix,
-                    "code": error.code,
-                },
-                status_code=status_code,
-            )
+            return refused(error)
 
-    validate_request.__annotations__["request"] = _request_type
+    validate_request.__annotations__["request"] = runtime.request
     app.post("/api/v1/requests/validate")(validate_request)
+
+    async def create_build(request: Any) -> Any:
+        """Approve one reviewed request and start its isolated build."""
+        try:
+            body = await read_body(request)
+            # Reservation takes a native file lock and creates the isolated
+            # directory. Keep that blocking work off the event-loop thread so
+            # health checks and status polling remain responsive under lock
+            # contention or simultaneous approvals.
+            return await asyncio.to_thread(app.state.jobs.create_build, body)
+        except ValueError as error:
+            return json_response({"status": "refused", "message": str(error)}, status_code=400)
+        except ToolError as error:
+            return refused(error)
+
+    create_build.__annotations__["request"] = runtime.request
+    app.post("/api/v1/builds")(create_build)
+
+    # The job service blocks on a short registry transaction and on checksums,
+    # so these handlers are synchronous: Starlette runs them in its thread pool
+    # instead of stalling the loop that is still serving status polls.
+    @app.get("/api/v1/builds/{build_id}")  # type: ignore[untyped-decorator]
+    def build_status(build_id: str) -> Any:
+        try:
+            return app.state.jobs.build_status(build_id)
+        except ToolError as error:
+            return refused(error)
+
+    @app.get("/api/v1/builds/{build_id}/log")  # type: ignore[untyped-decorator]
+    def build_log(build_id: str) -> Any:
+        try:
+            return app.state.jobs.build_log(build_id)
+        except ToolError as error:
+            return refused(error)
+
+    @app.get("/api/v1/builds/{build_id}/report")  # type: ignore[untyped-decorator]
+    def build_report(build_id: str) -> Any:
+        try:
+            return app.state.jobs.build_report(build_id)
+        except ToolError as error:
+            return refused(error)
+
+    @app.get("/api/v1/builds/{build_id}/manifest")  # type: ignore[untyped-decorator]
+    def build_manifest(build_id: str) -> Any:
+        try:
+            return app.state.jobs.build_manifest(build_id)
+        except ToolError as error:
+            return refused(error)
+
+    @app.get("/api/v1/builds/{build_id}/download")  # type: ignore[untyped-decorator]
+    def build_download(build_id: str) -> Any:
+        try:
+            download = app.state.jobs.build_download(build_id)
+        except ToolError as error:
+            return refused(error)
+        # The filename is built from the server-generated build ID, so the
+        # header can never carry a client-chosen or local path fragment.
+        return runtime.file(
+            path=download.path,
+            media_type=download.media_type,
+            filename=download.filename,
+            headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+        )
+
+    @app.post("/api/v1/builds/{build_id}/cancel")  # type: ignore[untyped-decorator]
+    def cancel_build(build_id: str) -> Any:
+        try:
+            return app.state.jobs.cancel_build(build_id)
+        except ToolError as error:
+            return refused(error)
+
+    @app.delete("/api/v1/builds/{build_id}")  # type: ignore[untyped-decorator]
+    def delete_build(build_id: str) -> Any:
+        try:
+            return app.state.jobs.delete_build(build_id)
+        except ToolError as error:
+            return refused(error)
 
     return app
 
@@ -1099,7 +1495,7 @@ def run_gui(
     open_browser: bool = True,
 ) -> int:
     """Start the loopback-only GUI server."""
-    _fastapi, _request, _html, _json, _redirect, uvicorn = _require_web()
+    uvicorn = _require_web().uvicorn
     if not 1 <= port <= MAX_PORT:
         raise ValueError("GUI port must be from 1 through 65535")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1122,5 +1518,8 @@ def run_gui(
             # A terminal Ctrl-C is the normal way to stop the local server.
             pass
     finally:
+        # A build that is still running is left to finish or be reclaimed as
+        # interrupted on the next launch; nothing new is accepted.
+        app.state.jobs.shutdown(wait=False)
         listener.close()
     return 0

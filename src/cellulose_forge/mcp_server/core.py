@@ -777,7 +777,7 @@ def load_report(directory: Path) -> dict[str, Any]:
     return report
 
 
-def _process_identity(pid: int) -> str | None:
+def process_identity(pid: int) -> str | None:
     """Return a start identity that distinguishes reused process IDs."""
     stat = Path(f"/proc/{pid}/stat")
     boot_id = Path("/proc/sys/kernel/random/boot_id")
@@ -1072,7 +1072,7 @@ class CelluloseForgeMCP:
             except PermissionError:
                 return True
             recorded = reservation.get("process_identity")
-            current = _process_identity(pid)
+            current = process_identity(pid)
             if isinstance(recorded, str) and current is not None:
                 return recorded == current
             return True
@@ -1153,7 +1153,7 @@ class CelluloseForgeMCP:
                 "build_id": build_id,
                 "host": socket.gethostname(),
                 "pid": os.getpid(),
-                "process_identity": _process_identity(os.getpid()),
+                "process_identity": process_identity(os.getpid()),
                 "replaced": replaced,
                 "staging": workspace.relative(staging),
                 "token": token,

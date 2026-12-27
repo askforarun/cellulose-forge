@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import socket
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +15,14 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
 from cellulose_forge import cli
+from cellulose_forge.jobs import BuildJobs
 from cellulose_forge.limitations import LIMITATIONS, limitations_for
 from cellulose_forge.mcp_server.core import ServerConfig, ToolError, capability_rows
 from cellulose_forge.web.app import (
     CSRF_HEADER,
     MAX_REQUEST_BODY_BYTES,
     WebSecurity,
+    _declared_length_error,
     _read_json_object,
     _secure_equal,
     create_app,
@@ -102,9 +106,13 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert index.status_code == 200
         assert "Secure local session" in index.text
         assert "Skip to workspace" in index.text
-        assert "This first slice is read-only" in index.text
+        assert "Coordinate-only structures can be built here" in index.text
         assert 'id="build-form"' in index.text
         assert 'id="review-panel"' in index.text
+        assert 'id="build-confirmation"' in index.text
+        assert 'id="build-results"' in index.text
+        assert 'id="download-job"' in index.text
+        assert 'target="_blank"' in index.text
         assert "Check request" in index.text
         assert "charmm36" not in index.text.lower()
         assert session.bootstrap_token not in index.text
@@ -115,6 +123,11 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert javascript.status_code == 200
         assert "innerHTML" not in javascript.text
         assert "textContent" in javascript.text
+        assert "reviewedRequest" in javascript.text
+        assert "GUI builds are coordinate-only for now" in javascript.text
+        assert "setTimeout(refreshBuild, 750)" in javascript.text
+        assert "setTimeout(refreshBuild, 2000)" in javascript.text
+        assert "/api/v1/builds/${activeBuildId}/download" in javascript.text
 
         reused = web.get(
             "/bootstrap?token=bootstrap-secret",
@@ -338,6 +351,36 @@ def test_malformed_or_oversized_content_length_is_refused_before_reading(
         assert response.json()["status"] == "refused"
 
 
+def test_an_all_zero_content_length_never_needs_integer_conversion() -> None:
+    assert _declared_length_error("0" * 10_000) is None
+
+
+def test_build_reservation_is_offloaded_from_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    async def run_off_thread(function: Any, *arguments: Any) -> Any:
+        calls.append(function.__name__)
+        return function(*arguments)
+
+    def create_build(_self: BuildJobs, request: dict[str, Any]) -> dict[str, Any]:
+        return {"status": "ok", "build_id": "gui_" + "1" * 24, "request": request}
+
+    monkeypatch.setattr("cellulose_forge.web.app.asyncio.to_thread", run_off_thread)
+    monkeypatch.setattr(BuildJobs, "create_build", create_build)
+    with client(tmp_path) as web:
+        bootstrap(web)
+        response = web.post(
+            "/api/v1/builds",
+            headers=mutation_headers(),
+            json={"allomorph": "I-beta", "shape": "unit-cell"},
+        )
+
+    assert response.status_code == 200
+    assert calls == ["create_build"]
+
+
 def test_preflight_refuses_a_repeated_json_key(tmp_path: Path) -> None:
     with client(tmp_path) as web:
         bootstrap(web)
@@ -515,12 +558,15 @@ def test_mutations_require_exact_origin_csrf_and_json(tmp_path: Path) -> None:
         )
         assert wrong_type.status_code == 415
 
-        no_build_route = web.post(
+        # The build route exists; an empty request is refused by the shared
+        # validator, not by a missing endpoint.
+        empty_request = web.post(
             "/api/v1/builds",
             headers={**base_headers, "Origin": ORIGIN, CSRF_HEADER: "csrf-secret"},
             json={},
         )
-        assert no_build_route.status_code == 404
+        assert empty_request.status_code == 422
+        assert "missing required argument" in empty_request.json()["message"]
 
 
 def test_security_port_must_match_application(tmp_path: Path) -> None:
@@ -615,6 +661,131 @@ def test_capability_rows_need_no_workspace_or_server_object() -> None:
     rows = capability_rows({"all": True}).structured["rows"]
 
     assert rows
+
+
+def build_client(tmp_path: Path, builder: Any = None) -> tuple[TestClient, BuildJobs]:
+    """A bootstrapped client whose build endpoints share one job service."""
+    workspace = tmp_path / "workspace"
+    jobs = BuildJobs(ServerConfig(workspace=workspace), command=builder)
+    app = create_app(ServerConfig(workspace=workspace), port=PORT, security=security(), jobs=jobs)
+    return TestClient(app, base_url=ORIGIN), jobs
+
+
+def read_headers() -> dict[str, str]:
+    return {"Host": HOST, "Sec-Fetch-Site": "same-origin"}
+
+
+def test_build_endpoints_create_inspect_and_download_one_build(tmp_path: Path) -> None:
+    web, jobs = build_client(tmp_path)
+    try:
+        with web:
+            bootstrap(web)
+            created = web.post(
+                "/api/v1/builds",
+                headers=mutation_headers(),
+                json={"allomorph": "I-beta", "shape": "unit-cell"},
+            )
+            assert created.status_code == 200
+            build_id = created.json()["build_id"]
+            assert created.json()["state"] in {"queued", "running"}
+            assert jobs.wait_for_build(build_id, timeout=600)["state"] == "completed"
+
+            status = web.get(f"/api/v1/builds/{build_id}", headers=read_headers())
+            assert status.status_code == 200
+            assert status.json()["state"] == "completed"
+            assert status.json()["download_available"] is True
+            assert str(tmp_path) not in status.text
+
+            for route in ("log", "report", "manifest"):
+                response = web.get(f"/api/v1/builds/{build_id}/{route}", headers=read_headers())
+                assert response.status_code == 200, route
+                assert str(tmp_path) not in response.text
+
+            download = web.get(f"/api/v1/builds/{build_id}/download", headers=read_headers())
+            assert download.status_code == 200
+            assert download.headers["content-type"] == "application/zip"
+            assert "attachment" in download.headers["content-disposition"]
+            assert build_id in download.headers["content-disposition"]
+            assert zipfile.ZipFile(io.BytesIO(download.content)).namelist() == [
+                "build_report.json",
+                "manifest.json",
+                "structure.pdb",
+            ]
+
+            deleted = web.delete(f"/api/v1/builds/{build_id}", headers=mutation_headers())
+            assert deleted.status_code == 200
+            assert deleted.json()["state"] == "deleted"
+            assert web.get(f"/api/v1/builds/{build_id}", headers=read_headers()).status_code == 404
+    finally:
+        jobs.shutdown(wait=False)
+
+
+def test_build_endpoints_return_stable_codes_without_local_detail(tmp_path: Path) -> None:
+    web, jobs = build_client(tmp_path)
+    try:
+        with web:
+            bootstrap(web)
+            unknown = web.get("/api/v1/builds/gui_not_a_build", headers=read_headers())
+            assert unknown.status_code == 404
+            assert unknown.json()["code"] == "CF_GUI_UNKNOWN_BUILD"
+
+            force_field = web.post(
+                "/api/v1/builds",
+                headers=mutation_headers(),
+                json={
+                    "allomorph": "I-beta",
+                    "shape": "bulk",
+                    "cells": [2, 2, 2],
+                    "force_field": "charmm36",
+                },
+            )
+            assert force_field.status_code == 422
+            assert force_field.json()["code"] == "CF_GUI_COORDINATE_ONLY"
+            assert force_field.json()["fix"]
+
+            # The body ceiling applies to approvals exactly as it does to the
+            # request check, and is judged before any build is reserved.
+            too_large = web.post(
+                "/api/v1/builds",
+                headers=mutation_headers(),
+                content=b'{"padding":"' + b"x" * MAX_REQUEST_BODY_BYTES + b'"}',
+            )
+            assert too_large.status_code == 413
+            assert too_large.json()["code"] == "CF_REQUEST_LIMIT"
+            assert not (tmp_path / "workspace").exists()
+    finally:
+        jobs.shutdown(wait=False)
+
+
+def test_cancelling_a_running_build_is_wired_and_deleting_it_is_refused(tmp_path: Path) -> None:
+    waiting = "import sys, time\ntime.sleep(300)\n"
+    builder = lambda _request, output: [sys.executable, "-c", waiting, str(output)]  # noqa: E731
+    web, jobs = build_client(tmp_path, builder)
+    try:
+        with web:
+            bootstrap(web)
+            created = web.post(
+                "/api/v1/builds",
+                headers=mutation_headers(),
+                json={"allomorph": "I-beta", "shape": "unit-cell"},
+            )
+            build_id = created.json()["build_id"]
+
+            busy = web.delete(f"/api/v1/builds/{build_id}", headers=mutation_headers())
+            assert busy.status_code == 409
+            assert busy.json()["code"] == "CF_GUI_BUILD_STATE"
+
+            cancelled = web.post(
+                f"/api/v1/builds/{build_id}/cancel", headers=mutation_headers(), json={}
+            )
+            assert cancelled.status_code == 200
+            assert cancelled.json()["state"] == "cancelled"
+            assert (
+                web.delete(f"/api/v1/builds/{build_id}", headers=mutation_headers()).status_code
+                == 200
+            )
+    finally:
+        jobs.shutdown(wait=False)
 
 
 def test_web_wording_lives_in_the_limitations_registry() -> None:
