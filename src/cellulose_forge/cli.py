@@ -475,6 +475,14 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=Path.cwd() / "cellulose-forge-web-builds",
         help="directory reserved for local GUI jobs",
     )
+    gui.add_argument("--charmm-parameter-file", type=Path)
+    gui.add_argument("--charmm-force-field-directory", type=Path)
+    gui.add_argument("--tleap-executable", default="tleap")
+    gui.add_argument("--parmed-python")
+    gui.add_argument("--openmm-python")
+    gui.add_argument("--lammps-executable", default="lmp")
+    gui.add_argument("--namd-executable", default="namd3")
+    gui.add_argument("--build-timeout", type=float, default=3600.0)
     gui.add_argument("--port", type=int, default=8765, help="loopback port (default: 8765)")
     gui.add_argument("--no-open", action="store_true", help="do not open the browser")
     return parser
@@ -490,7 +498,17 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, P
             raise SystemExit(
                 "the local GUI dependencies are missing; install cellulose-forge[web]"
             ) from error
-        config = ServerConfig(workspace=args.workspace)
+        config = ServerConfig(
+            workspace=args.workspace,
+            charmm_parameter_file=args.charmm_parameter_file,
+            charmm_force_field_directory=args.charmm_force_field_directory,
+            tleap_executable=args.tleap_executable,
+            parmed_python=args.parmed_python,
+            openmm_python=args.openmm_python,
+            lammps_executable=args.lammps_executable,
+            namd_executable=args.namd_executable,
+            build_timeout_seconds=args.build_timeout,
+        )
         try:
             return run_gui(config, port=args.port, open_browser=not args.no_open)
         except (RuntimeError, ValueError) as error:

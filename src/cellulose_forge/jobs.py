@@ -1,4 +1,4 @@
-"""Local build-job lifecycle for approved coordinate-only GUI builds.
+"""Local build-job lifecycle for approved GUI builds.
 
 This module owns everything that happens *after* a request has been reviewed
 and the user has approved it: reserving an isolated job directory, running one
@@ -22,10 +22,9 @@ Three boundaries are deliberate and load-bearing:
   still inside its own job directory, and every bundle member is scanned for
   local provenance before it is packaged.
 
-This first pass accepts coordinate-only requests (``force_field`` ``none`` with
-no engines). Force-field builds need their launch-time parameter sources, a
-longer timeout policy and engine-specific artifact rules, so they are refused
-here with a stable code rather than half-supported.
+The local GUI accepts coordinate-only, CHARMM36 and GLYCAM requests. Parameter
+sources and executable choices remain launch-time configuration: browser input
+can select a scientific workflow, but can never select a program or local path.
 """
 
 from __future__ import annotations
@@ -97,7 +96,10 @@ FINISHED_STATES = frozenset({COMPLETED, FAILED, CANCELLED})
 # Resource ceilings. Every one is a named constant with a boundary test.
 CONCURRENT_BUILDS = 1
 MAXIMUM_LOG_BYTES = 64 * 1024
-MAXIMUM_ARTIFACTS = 64
+# A CHARMM36 bundle contains the pinned local ``charmm36.ff`` tree (currently
+# 63 files) as well as engine inputs. The ceiling is still deliberately finite
+# and is applied after report-declared directories are expanded.
+MAXIMUM_ARTIFACTS = 256
 MAXIMUM_ARTIFACT_BYTES = 256 * 1024 * 1024
 MAXIMUM_BUNDLE_BYTES = 512 * 1024 * 1024
 MAXIMUM_DIAGNOSTIC_CHARACTERS = 300
@@ -105,9 +107,7 @@ TERMINATION_GRACE_SECONDS = 5.0
 TERMINATION_POLL_SECONDS = 0.05
 READER_JOIN_SECONDS = 10.0
 
-# The coordinate-only bundle allowlist: the file kinds a coordinate-only build
-# may publish, plus the two files this module generates itself.
-COORDINATE_SUFFIXES = frozenset({".pdb", ".cif", ".mmcif"})
+GUI_FORCE_FIELDS = frozenset({"none", "charmm36", "glycam"})
 MANIFEST_NAME = "manifest.json"
 REPORT_NAME = "build_report.json"
 
@@ -117,6 +117,7 @@ MINIMUM_SCANNED_TOKEN = 3
 
 CODE_PLATFORM = "CF_GUI_PLATFORM_UNSUPPORTED"
 CODE_COORDINATE_ONLY = "CF_GUI_COORDINATE_ONLY"
+CODE_CONFIGURATION = "CF_GUI_BUILD_CONFIGURATION"
 CODE_INCOMPLETE = "CF_GUI_REQUEST_INCOMPLETE"
 CODE_UNKNOWN_BUILD = "CF_GUI_UNKNOWN_BUILD"
 CODE_BUILD_STATE = "CF_GUI_BUILD_STATE"
@@ -134,7 +135,11 @@ CODE_REGISTRY = "CF_GUI_REGISTRY_UNREADABLE"
 # documents coded *CLI* refusals; these are local build-service codes.
 JOB_REFUSALS: tuple[Refusal, ...] = (
     Refusal(CODE_PLATFORM, "Local GUI builds are not supported on this operating system yet."),
-    Refusal(CODE_COORDINATE_ONLY, "The local GUI builds coordinate-only requests only for now."),
+    Refusal(
+        CODE_COORDINATE_ONLY,
+        "The local GUI builds coordinate-only, CHARMM36 and GLYCAM requests.",
+    ),
+    Refusal(CODE_CONFIGURATION, "A required launch-time program or parameter source is missing."),
     Refusal(CODE_INCOMPLETE, "The approved request is still missing a required value."),
     Refusal(CODE_UNKNOWN_BUILD, "No local build has that identifier."),
     Refusal(CODE_BUILD_STATE, "The build is in a state that does not allow this action."),
@@ -421,6 +426,7 @@ class BuildJobs:
     def __init__(self, config: ServerConfig, *, command: JobCommand | None = None) -> None:
         self.config = config
         self._root = Path(config.workspace).expanduser()
+        self._uses_default_command = command is None
         self._command = command or (
             lambda request, output: default_command(request, output, self.config)
         )
@@ -579,20 +585,40 @@ class BuildJobs:
 
     @staticmethod
     def _refuse_force_field_request(request: Mapping[str, Any]) -> None:
-        """Accept coordinate-only requests only, with a useful way forward."""
+        """Accept only the force fields whose GUI bundles are verified."""
         force_field = str(request.get("force_field", "none"))
         engines = [str(engine) for engine in request.get("engines", [])]
-        if force_field == "none" and not engines:
+        if force_field in GUI_FORCE_FIELDS:
             return
         raise ToolError(
             "refused",
-            "the local GUI builds coordinate-only requests for now; "
-            f"this request asks for force field {force_field} "
-            f"and engines {', '.join(engines) or 'none'}",
-            "set the force field to none and clear the output engines, "
-            "or run this request from the command line",
+            "the local GUI builds coordinate-only, CHARMM36 and GLYCAM requests; "
+            f"this request asks for force field {force_field} and engines "
+            f"{', '.join(engines) or 'none'}",
+            "choose none, CHARMM36 or GLYCAM, or run this request from the command line",
             CODE_COORDINATE_ONLY,
         )
+
+    def _refuse_missing_configuration(self, request: Mapping[str, Any]) -> None:
+        """Fail before reservation when a real build cannot start locally."""
+        if not self._uses_default_command:
+            return
+        force_field = str(request.get("force_field", "none"))
+        engines = {str(engine) for engine in request.get("engines", [])}
+        if force_field == "glycam" and shutil.which(self.config.tleap_executable) is None:
+            raise ToolError(
+                "refused",
+                f"GLYCAM needs the configured tleap executable {self.config.tleap_executable!r}",
+                "install AmberTools or restart the GUI with --tleap-executable",
+                CODE_CONFIGURATION,
+            )
+        if "namd" in engines and self.config.charmm_parameter_file is None:
+            raise ToolError(
+                "refused",
+                "NAMD output needs a launch-time CHARMM parameter file",
+                "restart the GUI with --charmm-parameter-file",
+                CODE_CONFIGURATION,
+            )
 
     def create_build(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """Approve one request: reserve a job directory and queue the build.
@@ -606,6 +632,7 @@ class BuildJobs:
         review = review_build_request(request)
         normalized: dict[str, Any] = dict(review["request"])
         self._refuse_force_field_request(normalized)
+        self._refuse_missing_configuration(normalized)
         if review["status"] != "ok":
             questions = "; ".join(item["question"] for item in review["requirements"])
             raise ToolError(
@@ -923,17 +950,28 @@ class BuildJobs:
         self, directory: Path, report_path: Path, report: Mapping[str, Any]
     ) -> tuple[BuildFile, ...]:
         """Check every artifact the report names, and the report itself."""
-        names = sorted({report_path.name, *report_artifacts(report).values()})
+        resolved_directory = directory.resolve()
+        names: set[str] = {report_path.name}
+        for declared in report_artifacts(report).values():
+            path = self._verified_declared_path(resolved_directory, declared)
+            if path.is_dir():
+                for child in sorted(path.rglob("*")):
+                    relative = child.relative_to(resolved_directory).as_posix()
+                    if child.is_symlink():
+                        raise self._unsafe_artifact(relative)
+                    if child.is_file():
+                        names.add(relative)
+            else:
+                names.add(declared)
         if len(names) > MAXIMUM_ARTIFACTS:
             raise ToolError(
                 "failed",
                 f"the build wrote {len(names)} artifacts; at most {MAXIMUM_ARTIFACTS} are packaged",
                 code=CODE_ARTIFACT_LIMIT,
             )
-        resolved_directory = directory.resolve()
         total = 0
         files: list[BuildFile] = []
-        for name in names:
+        for name in sorted(names):
             path = self._verified_path(resolved_directory, name)
             size, digest = _checksum(path)
             if size > MAXIMUM_ARTIFACT_BYTES:
@@ -953,21 +991,39 @@ class BuildJobs:
         return tuple(files)
 
     @staticmethod
-    def _verified_path(resolved_directory: Path, name: str) -> Path:
-        """One artifact path that is safe to read, serve and archive."""
-        unsafe = ToolError(
+    def _unsafe_artifact(name: str) -> ToolError:
+        return ToolError(
             "failed",
             f"artifact {name} is not a regular file inside its own build",
             "inspect the build directory in your workspace",
             CODE_ARTIFACT_UNSAFE,
         )
-        if not name or name != Path(name).name or name in {".", ".."}:
+
+    @classmethod
+    def _verified_declared_path(cls, resolved_directory: Path, name: str) -> Path:
+        """A report-declared file or directory contained by the build."""
+        unsafe = cls._unsafe_artifact(name)
+        candidate = Path(name)
+        if not name or candidate.is_absolute() or ".." in candidate.parts or name in {".", ".."}:
             raise unsafe
-        path = resolved_directory / name
-        if path.is_symlink() or not path.is_file():
+        path = resolved_directory / candidate
+        current = resolved_directory
+        for part in candidate.parts:
+            current = current / part
+            if current.is_symlink():
+                raise unsafe
+        if not path.exists() or not path.resolve().is_relative_to(resolved_directory):
             raise unsafe
-        if not path.resolve().is_relative_to(resolved_directory):
+        if not (path.is_file() or path.is_dir()):
             raise unsafe
+        return path
+
+    @classmethod
+    def _verified_path(cls, resolved_directory: Path, name: str) -> Path:
+        """One artifact path that is safe to read, serve and archive."""
+        path = cls._verified_declared_path(resolved_directory, name)
+        if not path.is_file():
+            raise cls._unsafe_artifact(name)
         return path
 
     def _write_sanitized_report(self, job: BuildJob, report: Mapping[str, Any]) -> str:
@@ -997,6 +1053,7 @@ class BuildJobs:
         report by design because local paths were redacted out of it.
         """
         request = job.request
+        raw_report = find_report(self.job_directory(job))
         manifest = {
             "manifest_version": MANIFEST_VERSION,
             "build_id": job.build_id,
@@ -1011,10 +1068,7 @@ class BuildJobs:
             "request": request,
             "cli": cli_preview(request).as_dict(),
             "report": REPORT_NAME,
-            "report_source": next(
-                (item.name for item in job.files if item.name.endswith("build_report.json")),
-                None,
-            ),
+            "report_source": None if raw_report is None else raw_report.name,
             "files": [item.as_dict() for item in job.files],
             "bundle_members": list(self._bundle_member_names(job)),
             "limitations": limitation_codes(
@@ -1034,19 +1088,18 @@ class BuildJobs:
 
     # -- bundle -------------------------------------------------------------
 
-    @staticmethod
-    def _bundle_member_names(job: BuildJob) -> tuple[str, ...]:
-        """The explicit coordinate-only allowlist for one build.
+    def _bundle_member_names(self, job: BuildJob) -> tuple[str, ...]:
+        """The explicit report-derived allowlist for one build.
 
         Membership is a decision, not a directory listing: the manifest, the
-        sanitized report and the coordinate files the report named. The control
+        sanitized report and the verified files the report named. The control
         data, registry, logs, staging names and anything the build left behind
         unnamed are therefore excluded by construction rather than by filtering.
         """
-        coordinates = {
-            item.name for item in job.files if Path(item.name).suffix.lower() in COORDINATE_SUFFIXES
-        }
-        return tuple(sorted({MANIFEST_NAME, REPORT_NAME, *coordinates}))
+        raw_report = find_report(self.job_directory(job))
+        raw_report_name = None if raw_report is None else raw_report.name
+        artifacts = {item.name for item in job.files if item.name != raw_report_name}
+        return tuple(sorted({MANIFEST_NAME, REPORT_NAME, *artifacts}))
 
     def _bundle_members(self, job: BuildJob) -> dict[str, Path]:
         """Each allowlisted member name with the file it is packaged from."""
@@ -1336,7 +1389,15 @@ class BuildJobs:
 
 # The absolute-path shape the shared redaction layer recognizes, reused here so
 # a bundle scan and a redacted message agree on what a local path looks like.
-_ABSOLUTE_PATH = re.compile(r"(?<![\w.~<>-])(?:[A-Za-z]:[\\/]|/)[^\s'\"(),;:<>]+")
+# Require a root and a following path component. This catches arbitrary POSIX
+# and Windows roots (including HPC paths such as ``/gpfs`` and ``/srv``) while
+# avoiding URLs and force-field notation such as ``NAD+/NADH`` or ``/INDO``.
+_PATH_COMPONENT = r"[^/\s'\"(),;:<>]+"
+_ABSOLUTE_PATH = re.compile(
+    rf"(?<![\w.~<>:/+\-])(?:"
+    rf"[A-Za-z]:[\\/](?:{_PATH_COMPONENT}[\\/])*{_PATH_COMPONENT}"
+    rf"|/(?!/)(?:{_PATH_COMPONENT}/)+{_PATH_COMPONENT})"
+)
 
 
 def _group_has_exited(group: int, grace: float) -> bool:

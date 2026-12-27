@@ -1,4 +1,4 @@
-"""Real coordinate-only GUI builds, from approval to downloadable bundle.
+"""Real GUI builds, from approval to downloadable bundle.
 
 These exercise the whole path the browser drives: the shared request review,
 the real ``cellulose-forge build`` subprocess in its own process group, artifact
@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from cellulose_forge.forcefields import charmm36_directory
 from cellulose_forge.jobs import COMPLETED, CONTROL_DIRECTORY, BuildJobs
 from cellulose_forge.mcp_server.core import ServerConfig, ToolError
 
@@ -111,3 +113,68 @@ def test_a_refused_request_leaves_no_build_behind(tmp_path: Path, jobs: BuildJob
 
     assert refused.value.code == "CF_REQUEST_SCOPE"
     assert not (tmp_path / "workspace").exists()
+
+
+def test_a_real_charmm36_build_packages_every_report_declared_input(tmp_path: Path) -> None:
+    force_field = charmm36_directory()
+    if not force_field.is_dir():
+        pytest.skip("the pinned CHARMM36 force-field release is not installed")
+    service = BuildJobs(
+        ServerConfig(
+            workspace=tmp_path / "workspace",
+            charmm_force_field_directory=force_field,
+        )
+    )
+    request = {
+        "allomorph": "I-beta",
+        "shape": "bulk",
+        "cells": [3, 3, 3],
+        "chain_boundary": "periodic",
+        "force_field": "charmm36",
+        "engines": ["gromacs"],
+    }
+    try:
+        created = service.create_build(request)
+        status = service.wait_for_build(created["build_id"], timeout=600)
+        assert status["state"] == COMPLETED, status.get("message")
+        with zipfile.ZipFile(service.build_download(created["build_id"]).path) as archive:
+            names = archive.namelist()
+    finally:
+        service.shutdown(wait=False)
+
+    assert "structure.gro" in names
+    assert "system.top" in names
+    assert "charmm36.ff/forcefield.itp" in names
+    assert not any(Path(name).is_absolute() or ".." in Path(name).parts for name in names)
+
+
+def test_a_real_glycam_build_packages_amber_inputs_when_tleap_is_available(
+    tmp_path: Path,
+) -> None:
+    tleap = shutil.which("tleap")
+    if tleap is None:
+        pytest.skip("AmberTools tleap is not installed")
+    service = BuildJobs(ServerConfig(workspace=tmp_path / "workspace", tleap_executable=tleap))
+    request = {
+        "allomorph": "I-beta",
+        "shape": "slab",
+        "face": [1, 1, 0],
+        "chains_per_layer": 8,
+        "layers": 6,
+        "degree_polymerization": 2,
+        "chain_boundary": "finite",
+        "padding_longitudinal": 12,
+        "force_field": "glycam",
+        "engines": ["amber"],
+    }
+    try:
+        created = service.create_build(request)
+        status = service.wait_for_build(created["build_id"], timeout=600)
+        assert status["state"] == COMPLETED, status.get("message")
+        with zipfile.ZipFile(service.build_download(created["build_id"]).path) as archive:
+            names = archive.namelist()
+    finally:
+        service.shutdown(wait=False)
+
+    assert any(name.endswith(".prmtop") for name in names)
+    assert any(name.endswith(".inpcrd") for name in names)

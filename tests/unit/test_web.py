@@ -124,7 +124,7 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert "innerHTML" not in javascript.text
         assert "textContent" in javascript.text
         assert "reviewedRequest" in javascript.text
-        assert "GUI builds are coordinate-only for now" in javascript.text
+        assert "GUI builds support none, CHARMM36 and GLYCAM" in javascript.text
         assert "setTimeout(refreshBuild, 750)" in javascript.text
         assert "setTimeout(refreshBuild, 2000)" in javascript.text
         assert "/api/v1/builds/${activeBuildId}/download" in javascript.text
@@ -736,7 +736,9 @@ def test_build_endpoints_return_stable_codes_without_local_detail(tmp_path: Path
                     "allomorph": "I-beta",
                     "shape": "bulk",
                     "cells": [2, 2, 2],
-                    "force_field": "charmm36",
+                    "chain_boundary": "periodic",
+                    "force_field": "opls-aa",
+                    "engines": ["openmm"],
                 },
             )
             assert force_field.status_code == 422

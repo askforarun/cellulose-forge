@@ -20,19 +20,22 @@ All notable changes to CelluloseForge are documented in this file.
   limitations and provides a capability-driven request form, deterministic
   review, exact command-line preview, explicit build confirmation, progress,
   bounded logs, verified files, sanitized reports, manifests, download and
-  deletion. Preflight creates no workspace; approved coordinate-only builds do.
-  Force-field build execution remains disabled until a later milestone.
+  deletion. Preflight creates no workspace; approved builds do. The first
+  controlled build milestone supports coordinate-only, CHARMM36 and GLYCAM;
+  other force fields remain explicitly refused.
 - `cellulose_forge.jobs`, the adapter-neutral build-job lifecycle behind the
-  web interface's coordinate-only builds. An approved request reserves an
+  web interface's local builds. An approved request reserves an
   opaque, server-generated build directory and runs one bounded build at a
   time: the shared argument array is executed without a shell, in its own POSIX
   process group, with bounded output, a deadline, and cancellation that
-  terminates and waits for the whole group. Force-field requests are refused
-  with `CF_GUI_COORDINATE_ONLY`, and the GUI refuses builds on Windows until
+  terminates and waits for the whole group. Force fields other than CHARMM36
+  and GLYCAM are refused with `CF_GUI_COORDINATE_ONLY`, and the GUI refuses builds on Windows until
   equivalent process-tree termination exists. A completed build is verified
   file by file, described by a versioned manifest with SHA-256 checksums, and
-  packaged into a deterministic ZIP from an explicit coordinate-only
-  allowlist; control data, the registry, logs and staging are never archived,
+  packaged into a deterministic ZIP from an explicit report-derived
+  allowlist. Report-declared directories such as `charmm36.ff` are expanded
+  recursively, while symlinks and undeclared files are excluded; control data,
+  the registry, logs and staging are never archived,
   and a file that still carries a local path refuses the bundle instead of
   being rewritten. An identical request that is running or already completed
   returns that build rather than running or overwriting it, and jobs left

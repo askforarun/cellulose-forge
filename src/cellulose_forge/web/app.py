@@ -936,15 +936,16 @@ const renderReview = (payload, responseOk = true) => {
     placeholders.replaceChildren();
     payload.cli.placeholders.forEach((item) => appendDefinition(placeholders, item.token, item.note));
   }
-  const coordinateOnly = payload.request?.force_field === 'none'
-    && !(payload.request?.engines || []).length;
+  const guiForceFields = new Set(['none', 'charmm36', 'glycam']);
+  const forceField = payload.request?.force_field || 'none';
+  const guiBuildable = guiForceFields.has(forceField);
   reviewedRequest = status === 'ok' ? payload.request : null;
   const build = document.getElementById('build-next');
-  build.dataset.ready = String(status === 'ok' && coordinateOnly);
-  build.disabled = !(status === 'ok' && coordinateOnly);
-  build.textContent = coordinateOnly
-    ? 'Build coordinate structure'
-    : 'GUI builds are coordinate-only for now';
+  build.dataset.ready = String(status === 'ok' && guiBuildable);
+  build.disabled = !(status === 'ok' && guiBuildable);
+  build.textContent = guiBuildable
+    ? (forceField === 'none' ? 'Build coordinate structure' : `Build ${forceField.toUpperCase()} system`)
+    : 'GUI builds support none, CHARMM36 and GLYCAM';
   document.getElementById('build-confirmation').hidden = true;
 };
 

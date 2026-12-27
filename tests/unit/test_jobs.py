@@ -31,6 +31,7 @@ from cellulose_forge.jobs import (
     CODE_BUILD_FAILED,
     CODE_BUNDLE_LOCAL_PATH,
     CODE_CANCELLED,
+    CODE_CONFIGURATION,
     CODE_COORDINATE_ONLY,
     CODE_INCOMPLETE,
     CODE_INTERRUPTED,
@@ -129,6 +130,43 @@ directory.mkdir(parents=True, exist_ok=True)
     json.dumps({"outputs": {"coordinates": "structure.pdb"}, "atom_count": 1}), encoding="utf-8"
 )
 sys.stdout.write("y" * int(sys.argv[2]))
+"""
+
+DIRECTORY_ARTIFACT = """
+import json, pathlib, sys
+directory = pathlib.Path(sys.argv[1])
+force_field = directory / "charmm36.ff"
+(force_field / "subdir").mkdir(parents=True, exist_ok=True)
+(force_field / "forcefield.itp").write_text("; force field\\n", encoding="utf-8")
+(force_field / "subdir" / "residues.rtp").write_text("; residues\\n", encoding="utf-8")
+(force_field / "subdir" / "reference.build_report.json").write_text(
+    "{}\\n", encoding="utf-8"
+)
+(directory / "structure.pdb").write_text("REMARK coordinates\\n", encoding="utf-8")
+(directory / "unreported.txt").write_text("not in the report\\n", encoding="utf-8")
+(directory / "build_report.json").write_text(
+    json.dumps({
+        "outputs": {
+            "coordinates": "structure.pdb",
+            "gromacs_force_field": "charmm36.ff",
+            "reference_metadata": "charmm36.ff/subdir/reference.build_report.json",
+        },
+        "atom_count": 1,
+    }),
+    encoding="utf-8",
+)
+"""
+
+DIRECTORY_SYMLINK = """
+import json, os, pathlib, sys
+directory = pathlib.Path(sys.argv[1])
+force_field = directory / "charmm36.ff"
+force_field.mkdir(parents=True, exist_ok=True)
+os.symlink(sys.argv[2], force_field / "escaped.itp")
+(directory / "build_report.json").write_text(
+    json.dumps({"outputs": {"gromacs_force_field": "charmm36.ff"}, "atom_count": 1}),
+    encoding="utf-8",
+)
 """
 
 
@@ -259,10 +297,17 @@ def test_browsing_and_refusing_never_create_a_workspace(tmp_path: Path) -> None:
             "shape": "bulk",
             "cells": [2, 2, 2],
             "chain_boundary": "periodic",
-            "force_field": "glycam",
-            "engines": ["gromacs"],
+            "force_field": "opls-aa",
+            "engines": ["openmm"],
         },
-        {"allomorph": "I-beta", "shape": "bulk", "cells": [2, 2, 2], "force_field": "charmm36"},
+        {
+            "allomorph": "I-beta",
+            "shape": "bulk",
+            "cells": [2, 2, 2],
+            "chain_boundary": "periodic",
+            "force_field": "openff",
+            "engines": ["openmm"],
+        },
     ],
 )
 def test_force_field_requests_are_refused_with_a_stable_code(
@@ -275,6 +320,45 @@ def test_force_field_requests_are_refused_with_a_stable_code(
     assert refused.value.code == CODE_COORDINATE_ONLY
     assert "command line" in str(refused.value.fix)
     assert not workspace.exists()
+
+
+@pytest.mark.parametrize("force_field", ["charmm36", "glycam"])
+def test_supported_force_field_requests_enter_the_same_job_lifecycle(
+    tmp_path: Path, force_field: str
+) -> None:
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": force_field,
+        "engines": ["gromacs"],
+    }
+    with service(tmp_path / "workspace", builder=artifacts(["structure.pdb"])) as jobs:
+        built = finished(jobs, request)
+
+    assert built["state"] == COMPLETED
+    assert built["request"]["force_field"] == force_field
+
+
+def test_real_glycam_build_is_refused_before_reservation_without_tleap(tmp_path: Path) -> None:
+    config = ServerConfig(
+        workspace=tmp_path / "workspace",
+        tleap_executable="cellulose-forge-test-missing-tleap",
+    )
+    jobs = BuildJobs(config)
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": "glycam",
+        "engines": ["gromacs"],
+    }
+    try:
+        with pytest.raises(ToolError) as refused:
+            jobs.create_build(request)
+    finally:
+        jobs.shutdown(wait=False)
+
+    assert refused.value.code == CODE_CONFIGURATION
+    assert not config.workspace.exists()
 
 
 def test_coordinate_requests_may_not_smuggle_an_engine(tmp_path: Path) -> None:
@@ -561,12 +645,51 @@ def test_a_record_from_another_host_is_never_reclaimed() -> None:
 # -- artifact verification ---------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "../escape.pdb", "nested/structure.pdb"])
+@pytest.mark.parametrize("name", ["", ".", "..", "../escape.pdb"])
 def test_an_artifact_name_outside_the_build_is_refused(tmp_path: Path, name: str) -> None:
     with pytest.raises(ToolError) as refused:
         BuildJobs._verified_path(tmp_path, name)
 
     assert refused.value.code == CODE_ARTIFACT_UNSAFE
+
+
+def test_report_declared_directories_are_expanded_but_unnamed_files_are_excluded(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": "charmm36",
+        "engines": ["gromacs"],
+    }
+    with service(workspace, builder=command(DIRECTORY_ARTIFACT)) as jobs:
+        built = finished(jobs, request)
+        with zipfile.ZipFile(jobs.build_download(built["build_id"]).path) as archive:
+            names = archive.namelist()
+
+    assert built["state"] == COMPLETED
+    assert "charmm36.ff/forcefield.itp" in names
+    assert "charmm36.ff/subdir/residues.rtp" in names
+    assert "charmm36.ff/subdir/reference.build_report.json" in names
+    assert "structure.pdb" in names
+    assert "unreported.txt" not in names
+
+
+def test_a_symlink_inside_a_report_declared_directory_fails_the_build(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.itp"
+    outside.write_text("private\n", encoding="utf-8")
+    request = {
+        **BULK,
+        "chain_boundary": "periodic",
+        "force_field": "charmm36",
+        "engines": ["gromacs"],
+    }
+    with service(tmp_path / "workspace", builder=command(DIRECTORY_SYMLINK, str(outside))) as jobs:
+        status = finished(jobs, request)
+
+    assert status["state"] == FAILED
+    assert status["code"] == CODE_ARTIFACT_UNSAFE
 
 
 def test_a_symlinked_artifact_fails_the_build(tmp_path: Path) -> None:
@@ -768,6 +891,18 @@ def test_a_coordinate_file_carrying_a_local_path_refuses_the_bundle(tmp_path: Pa
         assert refused.value.code == CODE_BUNDLE_LOCAL_PATH
         # The protected local build stays available for inspection.
         assert (workspace / "gui-builds" / built["build_id"] / "structure.pdb").is_file()
+
+
+@pytest.mark.parametrize("local_path", ["/srv/project/file.prm", "/gpfs/work/params.dat"])
+def test_arbitrary_posix_roots_are_refused_from_bundles(tmp_path: Path, local_path: str) -> None:
+    with service(
+        tmp_path / "workspace",
+        builder=artifacts(["structure.pdb"], f"REMARK parameters from {local_path}\n"),
+    ) as jobs:
+        built = finished(jobs, UNIT_CELL)
+
+    assert built["state"] == COMPLETED
+    assert built["bundle"]["code"] == CODE_BUNDLE_LOCAL_PATH
 
 
 def test_a_report_count_equal_to_the_process_id_still_bundles(tmp_path: Path) -> None:

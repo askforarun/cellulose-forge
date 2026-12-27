@@ -398,6 +398,24 @@ uv run mypy src
 
 ## Quick start
 
+### Local web interface
+
+Install the optional web dependencies and start the loopback-only interface:
+
+```bash
+python -m pip install "cellulose-forge[web]"
+cellulose-forge gui --workspace ~/cellulose-forge-web-builds
+```
+
+The GUI reviews requests before creating a workspace and requires an explicit
+confirmation before execution. It can run coordinate-only, CHARMM36 and
+GLYCAM builds locally, show bounded progress and logs, and provide a verified
+ZIP containing the report-declared engine files, a sanitized build report and
+a checksum manifest. CHARMM36 can use the pinned installation from
+`cellulose-forge forcefield install charmm36`; GLYCAM requires AmberTools
+(`tleap`). Local parameter paths and executable choices are launch settings,
+not browser inputs. Use `cellulose-forge gui --help` for those options.
+
 ### Unit cell
 
 ```bash
