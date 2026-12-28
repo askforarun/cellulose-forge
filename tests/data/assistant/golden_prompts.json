@@ -10,9 +10,9 @@
     "proposal": {"polymer": "cellulose", "allomorph": "I-beta", "shape": "bulk", "cells": [4, 4, 3], "force_field": "none"}
   },
   {
-    "name": "cellulose_ii_crystal",
+    "name": "cellulose_ii_crystal_word_maps_to_bulk",
     "turns": ["Build a coordinate-only cellulose II crystal"],
-    "proposal": {"polymer": "cellulose", "allomorph": "II", "shape": "crystal", "force_field": "none"}
+    "proposal": {"polymer": "cellulose", "allomorph": "II", "shape": "bulk", "force_field": "none"}
   },
   {
     "name": "cellulose_iii_i_slab",
@@ -177,7 +177,7 @@
   {
     "name": "missing_shape_question",
     "turns": ["Build coordinate-only cellulose I-beta"],
-    "question": ["Which shape should be built: unit cell, bulk, crystal, slab or fibril?"]
+    "question": ["Which shape should be built: unit cell, bulk crystal, slab or fibril?"]
   },
   {
     "name": "two_force_fields_refusal",

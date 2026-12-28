@@ -303,7 +303,6 @@ def test_the_preview_omits_the_fields_the_local_server_owns() -> None:
     [
         pytest.param(UNIT, id="unit-cell"),
         pytest.param(BULK, id="bulk"),
-        pytest.param({**BULK, "shape": "crystal"}, id="crystal"),
         pytest.param({**SLAB, "force_field": "glycam", "padding_longitudinal": 12}, id="slab"),
         pytest.param(
             {**FIBRIL, "force_field": "charmm-drude", "padding_longitudinal": 12}, id="fibril"
@@ -412,7 +411,6 @@ def test_a_previewed_coordinate_only_command_builds(tmp_path: Path) -> None:
     [
         pytest.param(UNIT, id="unit-cell"),
         pytest.param(BULK, id="bulk"),
-        pytest.param({**BULK, "shape": "crystal"}, id="crystal"),
         pytest.param(SLAB, id="slab"),
         pytest.param(FIBRIL, id="fibril"),
         pytest.param(
@@ -626,7 +624,7 @@ def test_engine_limitations_are_left_out_when_the_engine_is_not_requested() -> N
 
 
 @pytest.mark.parametrize("force_field", ["openff", "opls-aa", "opls-aa-sei"])
-@pytest.mark.parametrize("shape", ["slab", "bulk", "crystal"])
+@pytest.mark.parametrize("shape", ["slab", "bulk"])
 def test_the_review_never_calls_a_force_field_experimental(force_field: str, shape: str) -> None:
     request_ = (
         {**SLAB, "force_field": force_field, "padding_longitudinal": 12}

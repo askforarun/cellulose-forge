@@ -169,7 +169,7 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert "Unit cell (smallest crystal repeat)" in javascript.text
         assert "Bulk crystal (replicated periodic)" in javascript.text
         assert "Surface slab (exposed crystal face)" in javascript.text
-        assert ".filter((shape) => shape !== 'crystal')" in javascript.text
+        assert "shape !== 'crystal'" not in javascript.text
 
         stylesheet = web.get(
             "/static/app.css", headers={"Host": HOST, "Sec-Fetch-Site": "same-origin"}

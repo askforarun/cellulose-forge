@@ -469,7 +469,7 @@ def _explicit_prompt_fields(prompt: str) -> dict[str, Any]:  # noqa: PLR0912, PL
     elif re.search(r"\bbulk(?:\s+crystal)?\b", lowered):
         fields["shape"] = "bulk"
     elif re.search(r"\bcrystal\b", lowered):
-        fields["shape"] = "crystal"
+        fields["shape"] = "bulk"
 
     cells_match = re.search(
         r"\b(\d+)\s*[x\u00d7]\s*(\d+)\s*[x\u00d7]\s*(\d+)\b"
@@ -607,7 +607,7 @@ def _short_answer_fields(lowered: str, fields: Mapping[str, Any]) -> dict[str, A
         face = re.fullmatch(rf"\(?\s*{_INDEX}[\s,]*{_INDEX}[\s,]*{_INDEX}\s*\)?", answer)
         if face:
             return {"face": [int(group.replace(" ", "")) for group in face.groups()]}
-    if shape in {"bulk", "crystal"} and "cells" not in fields:
+    if shape == "bulk" and "cells" not in fields:
         cells = re.fullmatch(r"(\d+)[\s,x\u00d7]+(\d+)[\s,x\u00d7]+(\d+)", answer)
         if cells:
             return {"cells": [int(group) for group in cells.groups()]}
@@ -740,7 +740,7 @@ def _preflight_questions(
     if "allomorph" not in explicit:
         questions.append("Which cellulose, chitin or mannan allomorph should be built?")
     if "shape" not in explicit:
-        questions.append("Which shape should be built: unit cell, bulk, crystal, slab or fibril?")
+        questions.append("Which shape should be built: unit cell, bulk crystal, slab or fibril?")
     if explicit_fields is None and len(_named_force_fields(lowered)) > 1:
         questions.append("Which one of the named force fields should be used?")
     force_field = explicit.get("force_field")

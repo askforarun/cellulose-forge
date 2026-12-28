@@ -73,6 +73,7 @@ from cellulose_forge.limitations import limitations_for
 from cellulose_forge.limitations import render_markdown as render_limitations_markdown
 from cellulose_forge.limitations import render_text as render_limitations_text
 from cellulose_forge.mcp_server.core import ServerConfig
+from cellulose_forge.mcp_server.schemas import REMOVED_SHAPES
 from cellulose_forge.namd import (
     NamdSystemFiles,
     validate_charmm_parameter_file,
@@ -150,6 +151,16 @@ def _parse_fibril_profile(value: str) -> tuple[int, ...]:
     return rows
 
 
+def _shape_name(value: str) -> str:
+    """Name the replacement when a removed shape name is given."""
+    replacement = REMOVED_SHAPES.get(value)
+    if replacement is not None:
+        raise argparse.ArgumentTypeError(
+            f"the duplicate shape name {value!r} has been removed; use --shape {replacement}"
+        )
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     """Create the top-level command-line parser."""
     parser = argparse.ArgumentParser(
@@ -185,7 +196,8 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     build.add_argument(
         "--shape",
-        choices=["unit-cell", "bulk", "crystal", "slab", "fibril"],
+        type=_shape_name,
+        choices=["unit-cell", "bulk", "slab", "fibril"],
         required=True,
     )
     build.add_argument(
@@ -612,7 +624,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, P
         if args.shape not in {"slab", "fibril"} and args.padding_longitudinal is not None:
             build_parser().error("--padding-longitudinal is valid only with --shape slab or fibril")
         _validate_longitudinal_padding(args, build_parser())
-        if args.shape in {"unit-cell", "bulk", "crystal"} and args.chain_boundary == "finite":
+        if args.shape in {"unit-cell", "bulk"} and args.chain_boundary == "finite":
             build_parser().error(
                 "finite chains are supported only for slabs and fibrils; "
                 "unit-cell and bulk crystal models are periodic"
@@ -621,7 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911, PLR0912, P
             if args.cells is not None:
                 build_parser().error("--cells is not valid with --shape unit-cell")
             crystal = build_unit_cell(definition)
-        elif args.shape in {"bulk", "crystal"}:
+        elif args.shape == "bulk":
             if args.cells is None:
                 build_parser().error("--cells NA NB NC is required for bulk crystals")
             crystal = build_bulk_crystal(definition, tuple(args.cells))
@@ -1109,7 +1121,7 @@ def _check_force_field_box(
     if narrow_width <= required:
         remedy = (
             "increase --cells"
-            if args.shape in {"bulk", "crystal", "unit-cell"}
+            if args.shape in {"bulk", "unit-cell"}
             else (
                 "increase --chains-per-layer, --layers, --degree-polymerization, "
                 "the padding, or the vacuum as appropriate for the narrow direction"
@@ -1221,7 +1233,7 @@ def _write_opls_build(
         parser.error(f"experimental {name} support is limited to cellulose")
     if args.shape == "unit-cell":
         parser.error(f"experimental {name} supports slabs, fibrils, and periodic bulk crystals")
-    if args.shape in {"bulk", "crystal"} and args.chain_boundary != "periodic":
+    if args.shape == "bulk" and args.chain_boundary != "periodic":
         parser.error(f"experimental {name} bulk crystals require periodic chains")
     if args.shape in {"slab", "fibril"} and args.chain_boundary not in {"finite", "periodic"}:
         parser.error(f"{name} {args.shape}s require --chain-boundary finite or periodic")
@@ -1314,11 +1326,11 @@ def _write_openff_build(
         )
     if args.polymer == "chitin" and args.shape == "fibril":
         parser.error("experimental OpenFF Sage chitin fibrils are not implemented")
-    if args.shape in {"bulk", "crystal"} and args.chain_boundary != "periodic":
+    if args.shape == "bulk" and args.chain_boundary != "periodic":
         parser.error("experimental OpenFF Sage bulk crystals require periodic chains")
     if args.shape in {"slab", "fibril"} and args.chain_boundary not in {"finite", "periodic"}:
         parser.error(f"OpenFF Sage {args.shape}s require --chain-boundary finite or periodic")
-    if args.shape not in {"slab", "fibril", "bulk", "crystal"}:
+    if args.shape not in {"slab", "fibril", "bulk"}:
         parser.error("this geometry is outside the validated OpenFF Sage scope")
     if any(
         value is not None
@@ -1941,7 +1953,7 @@ def _write_glycam_build(  # noqa: PLR0912, PLR0915
     if args.output.suffix:
         parser.error("--output must be a directory when --force-field glycam is selected")
     chain_boundary = args.chain_boundary
-    if args.shape in {"bulk", "crystal", "unit-cell"}:
+    if args.shape in {"bulk", "unit-cell"}:
         if chain_boundary is None:
             parser.error(
                 "--chain-boundary periodic is required for GLYCAM bulk and unit-cell builds"

@@ -81,7 +81,7 @@ def test_calls_return_structured_content_and_one_text_line(tmp_path: Path) -> No
         {
             "polymer": "mannan",
             "force_field": "none",
-            "shapes": ["unit-cell", "bulk", "crystal"],
+            "shapes": ["unit-cell", "bulk"],
             "engines": [],
         }
     ]

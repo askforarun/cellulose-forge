@@ -755,7 +755,7 @@ def test_capabilities_are_filtered_and_derived_from_profiles(tmp_path: Path) -> 
         POLYMER_PROFILES["chitin"].force_fields
     )
     openff = next(row for row in chitin.structured["rows"] if row["force_field"] == "openff")
-    assert openff["periodic_only"] == ["bulk", "crystal"]
+    assert openff["periodic_only"] == ["bulk"]
     assert unfiltered.structured["status"] == "filter_required"
     assert "rows" not in unfiltered.structured
     expected_rows = sum(
@@ -1624,3 +1624,29 @@ def test_the_reported_atom_count_is_the_number_of_atoms_written() -> None:
     assert core.report_atom_count({"crystallographic_atom_count": 672}) == 672
     assert core.report_atom_count({"force_field_atom_count": 10, "written_atom_count": 9}) == 10
     assert core.report_atom_count({"written_atom_count": True}) is None
+
+
+def test_the_removed_crystal_shape_is_refused_with_its_replacement(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``crystal`` duplicated ``bulk``; a caller that still sends it is told so."""
+    request = {
+        "polymer": "cellulose",
+        "allomorph": "I-beta",
+        "shape": "crystal",
+        "cells": [2, 2, 2],
+    }
+    with pytest.raises(core.ToolError) as refused:
+        core.validate_build_request(request)
+    assert refused.value.message == "shape must be one of: unit-cell, bulk, slab, fibril"
+    assert refused.value.fix == 'use "bulk"; the duplicate shape name "crystal" has been removed'
+    # Any other unknown value keeps the plain refusal.
+    with pytest.raises(core.ToolError) as unknown:
+        core.validate_build_request({**request, "shape": "sphere"})
+    assert unknown.value.fix is None
+
+    from cellulose_forge.cli import main  # noqa: PLC0415
+
+    with pytest.raises(SystemExit):
+        main(["build", "--allomorph", "I-beta", "--shape", "crystal", "--output", "x.pdb"])
+    assert "has been removed; use --shape bulk" in capsys.readouterr().err

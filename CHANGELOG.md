@@ -4,11 +4,15 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
-### Changed
+### Removed
 
-- The GUI now presents the duplicate `bulk`/`crystal` geometry as one clearly
-  labelled **Bulk crystal (replicated periodic)** choice. The CLI keeps
-  `--shape crystal` as a backward-compatible alias for `--shape bulk`.
+- **Breaking:** the shape name `crystal`, a duplicate of `bulk`, is no longer
+  accepted by the CLI (`--shape crystal`), the MCP server, the assistant or the
+  GUI. Use `bulk`: it calls the same builder and produces the same files. A
+  request that still uses `crystal` is refused with a message naming `bulk`.
+  Capability listings and build reports now show only `unit-cell`, `bulk`,
+  `slab` and `fibril`. In conversation, "crystal" is still understood as a
+  bulk crystal, which the GUI labels **Bulk crystal (replicated periodic)**.
 
 ## 1.7.0 - 2026-12-27
 

@@ -172,7 +172,7 @@ LIMITATIONS: tuple[Limitation, ...] = (
     ),
     Limitation(
         "mannan_coordinate_only",
-        "Mannan I is coordinate-only: unit cell, bulk and crystal, with no force field.",
+        "Mannan I is coordinate-only: unit cell and bulk crystal, with no force field.",
         polymers=frozenset({"mannan"}),
     ),
     Limitation(

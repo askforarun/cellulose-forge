@@ -30,8 +30,8 @@ class PolymerProfile:
     force_fields: Mapping[str, ForceFieldCapability]
 
 
-_CELLULOSE_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "crystal", "slab", "fibril"})
-_CHITIN_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "crystal", "slab"})
+_CELLULOSE_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "slab", "fibril"})
+_CHITIN_FORCE_FIELD_SHAPES = frozenset({"unit-cell", "bulk", "slab"})
 _ENGINE_ORDER = ("gromacs", "openmm", "lammps", "namd", "amber")
 FORCE_FIELD_DISPLAY_NAMES: Mapping[str, str] = {
     "none": "Coordinates only",
@@ -50,7 +50,7 @@ ENGINE_DISPLAY_NAMES: Mapping[str, str] = {
     "namd": "NAMD",
     "amber": "Amber",
 }
-_SHAPE_ORDER = ("unit-cell", "bulk", "crystal", "slab", "fibril")
+_SHAPE_ORDER = ("unit-cell", "bulk", "slab", "fibril")
 
 POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
     "cellulose": PolymerProfile(
@@ -59,7 +59,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
         validation_reference="independent beta-D-glucopyranose signed parity",
         force_fields={
             "none": ForceFieldCapability(
-                frozenset({"unit-cell", "bulk", "crystal", "slab", "fibril"}),
+                frozenset({"unit-cell", "bulk", "slab", "fibril"}),
                 frozenset(),
             ),
             "glycam": ForceFieldCapability(
@@ -72,7 +72,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
                 frozenset({"gromacs", "openmm", "lammps", "namd"}),
             ),
             "charmm-drude": ForceFieldCapability(
-                frozenset({"bulk", "crystal", "slab", "fibril"}),
+                frozenset({"bulk", "slab", "fibril"}),
                 frozenset({"namd", "openmm"}),
             ),
             "amoeba": ForceFieldCapability(
@@ -98,9 +98,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
         residue_name="NAG",
         validation_reference="experimental anhydrous alpha/beta-chitin crystal signed parity",
         force_fields={
-            "none": ForceFieldCapability(
-                frozenset({"unit-cell", "bulk", "crystal", "slab"}), frozenset()
-            ),
+            "none": ForceFieldCapability(frozenset({"unit-cell", "bulk", "slab"}), frozenset()),
             "glycam": ForceFieldCapability(
                 _CHITIN_FORCE_FIELD_SHAPES,
                 frozenset({"gromacs", "amber", "openmm", "lammps"}),
@@ -120,9 +118,7 @@ POLYMER_PROFILES: Mapping[str, PolymerProfile] = {
         name="mannan",
         residue_name="MAN",
         validation_reference="beta-D-mannose signed parity from the crystal definition",
-        force_fields={
-            "none": ForceFieldCapability(frozenset({"unit-cell", "bulk", "crystal"}), frozenset())
-        },
+        force_fields={"none": ForceFieldCapability(frozenset({"unit-cell", "bulk"}), frozenset())},
     ),
 }
 
@@ -168,17 +164,13 @@ def capability_error(  # noqa: PLR0911 - each capability refusal stays explicit
             return f"experimental {name} supports slabs, fibrils, and periodic bulk crystals"
         supported = ", ".join(item for item in _SHAPE_ORDER if item in capability.shapes)
         return f"{polymer} with --force-field {force_field} supports --shape {supported}"
-    if force_field == "openff" and shape in {"bulk", "crystal"} and chain_boundary != "periodic":
+    if force_field == "openff" and shape == "bulk" and chain_boundary != "periodic":
         return "experimental OpenFF Sage bulk crystals require periodic chains"
-    if (
-        force_field == "charmm-drude"
-        and shape in {"bulk", "crystal"}
-        and chain_boundary != "periodic"
-    ):
+    if force_field == "charmm-drude" and shape == "bulk" and chain_boundary != "periodic":
         return "experimental CHARMM Drude bulk crystals require periodic chains"
     if force_field in {"opls-aa", "opls-aa-sei"}:
         name = "OPLS-AA-SEI" if force_field == "opls-aa-sei" else "OPLS-AA"
-        if shape in {"bulk", "crystal"} and chain_boundary != "periodic":
+        if shape == "bulk" and chain_boundary != "periodic":
             return f"experimental {name} bulk crystals require periodic chains"
     return None
 

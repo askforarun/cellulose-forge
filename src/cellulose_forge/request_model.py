@@ -306,7 +306,7 @@ def estimate_repeat_units(request: Mapping[str, Any]) -> int | None:
     units: int | None = None
     if shape == "unit-cell":
         units = MAXIMUM_REPEAT_UNITS_PER_CELL
-    elif shape in {"bulk", "crystal"}:
+    elif shape == "bulk":
         cells = request.get("cells")
         if isinstance(cells, list) and all(_is_number(item) for item in cells):
             units = math.prod(int(item) for item in cells) * MAXIMUM_REPEAT_UNITS_PER_CELL
@@ -355,7 +355,6 @@ _RESTRAINT_FIELDS = ("restrain_chains", "restrain_layers", "restrain_atom_names"
 SHAPE_FIELDS: dict[str, tuple[str, ...]] = {
     "unit-cell": ("chain_boundary",),
     "bulk": ("cells", "chain_boundary"),
-    "crystal": ("cells", "chain_boundary"),
     "slab": (
         "face",
         "chains_per_layer",
@@ -394,7 +393,6 @@ EXCLUSIVE_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
 SHAPE_CHAIN_BOUNDARIES: dict[str, tuple[str, ...]] = {
     "unit-cell": ("periodic",),
     "bulk": ("periodic",),
-    "crystal": ("periodic",),
     "slab": ("finite", "periodic"),
     "fibril": ("finite", "periodic"),
 }
@@ -453,8 +451,8 @@ class Requirement:
 
 
 _ALL_SHAPES = tuple(SHAPE_FIELDS)
-_BULK = ("bulk", "crystal")
-_PERIODIC_ONLY = ("unit-cell", "bulk", "crystal")
+_BULK = ("bulk",)
+_PERIODIC_ONLY = ("unit-cell", "bulk")
 _CHAIN_SHAPES = ("slab", "fibril")
 
 # Order is the order in which questions are asked.
@@ -584,7 +582,6 @@ def inapplicable_fields(request: Mapping[str, Any]) -> tuple[str, ...]:
 BUILDER_REFUSED_FIELDS: dict[str, tuple[str, ...]] = {
     "unit-cell": ("cells", "padding_x", "padding_y", "padding_longitudinal"),
     "bulk": ("padding_x", "padding_y", "padding_longitudinal"),
-    "crystal": ("padding_x", "padding_y", "padding_longitudinal"),
     "slab": ("cells", "padding_x", "padding_y"),
     "fibril": (
         "cells",

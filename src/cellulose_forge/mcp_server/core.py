@@ -314,7 +314,13 @@ def _validate_value(name: str, specification: Mapping[str, Any], value: Any) -> 
         raise ToolError("refused", f"{name} must be a finite number", code=REQUEST_LIMIT_CODE)
     if "enum" in specification and value not in specification["enum"]:
         choices = ", ".join(str(item) for item in specification["enum"])
-        raise ToolError("refused", f"{name} must be one of: {choices}")
+        replacement = schemas.REMOVED_SHAPES.get(value) if name == "shape" else None
+        fix = (
+            f'use "{replacement}"; the duplicate shape name "{value}" has been removed'
+            if replacement is not None
+            else None
+        )
+        raise ToolError("refused", f"{name} must be one of: {choices}", fix)
     expected = specification.get("type")
     if expected is not None and not _type_ok(expected, value):
         raise ToolError("refused", f"{name} must be {expected}")
@@ -495,7 +501,7 @@ def preflight_build_request(
             REQUEST_SCOPE_CODE,
         )
 
-    if shape in {"unit-cell", "bulk", "crystal"} and chain_boundary == "finite":
+    if shape in {"unit-cell", "bulk"} and chain_boundary == "finite":
         raise ToolError(
             "refused",
             f"{shape} requires periodic chains",

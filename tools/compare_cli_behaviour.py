@@ -44,7 +44,7 @@ POLYMERS = {
     "chitin": (["--polymer", "chitin", "--allomorph", "beta"], ["--cells", "5", "3", "4"]),
     "mannan": (["--polymer", "mannan", "--allomorph", "I"], ["--cells", "3", "3", "3"]),
 }
-SHAPES = ("unit-cell", "bulk", "crystal", "slab", "fibril")
+SHAPES = ("unit-cell", "bulk", "slab", "fibril")
 FORCE_FIELDS = ("none", "glycam", "charmm36", "openff", "opls-aa", "opls-aa-sei")
 ENGINE_SETS = ((), ("gromacs",), ("openmm",), ("lammps",), ("amber",), ("gromacs", "amber"))
 BOUNDARIES = ("finite", "periodic")
@@ -69,7 +69,7 @@ def combination_arguments(
 ) -> list[str]:
     """Return the build arguments (without --output) for one combination."""
     identity, cells = POLYMERS[polymer]
-    size = {"unit-cell": [], "bulk": cells, "crystal": cells, "slab": _SLAB, "fibril": _FIBRIL}
+    size = {"unit-cell": [], "bulk": cells, "slab": _SLAB, "fibril": _FIBRIL}
     arguments = ["build", *identity, "--shape", shape, *size[shape]]
     arguments += ["--force-field", force_field, "--chain-boundary", boundary]
     if boundary == "finite" and force_field != "none" and shape in {"slab", "fibril"}:

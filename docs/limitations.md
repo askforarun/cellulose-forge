@@ -28,7 +28,7 @@ Selected CLI refusals begin with a stable code in square brackets. MCP returns t
 | `benchmark_stability_scope` | charmm36, glycam, openff, opls-aa, opls-aa-sei | Stability was evaluated in the anhydrous I-beta bulk benchmark. Results apply to the tested systems and protocols; other geometries and allomorphs have shorter engine and regression coverage. |
 | `polarizable_stability_scope` | amoeba, charmm-drude | CHARMM Drude stability was evaluated for the documented hydrated cellulose slab and protocols. AMOEBA validation used static cellulose-water cluster energies and does not establish molecular-dynamics stability. |
 | `unit_cell_coordinate_only` | unit-cell | A single unit cell is coordinate-only. Use a periodic bulk crystal for force-field output. |
-| `mannan_coordinate_only` | mannan | Mannan I is coordinate-only: unit cell, bulk and crystal, with no force field. |
+| `mannan_coordinate_only` | mannan | Mannan I is coordinate-only: unit cell and bulk crystal, with no force field. |
 | `chitin_scope` | chitin | Chitin has no fibril builder and no OPLS, CHARMM Drude or AMOEBA output. |
 | `amber_finite_glycam_only` | amber | Amber output exists only for finite GLYCAM chains. |
 | `namd_charmm_only` | namd | NAMD output exists only for CHARMM36 and CHARMM Drude; CHARMM36 NAMD output needs the canonical CHARMM carbohydrate parameter file. |

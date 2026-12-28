@@ -10,7 +10,10 @@ from typing import Any
 
 POLYMERS = ("cellulose", "chitin", "mannan")
 ALLOMORPHS = ("I-alpha", "I-beta", "II", "III-I", "alpha", "beta", "I")
-SHAPES = ("unit-cell", "bulk", "crystal", "slab", "fibril")
+SHAPES = ("unit-cell", "bulk", "slab", "fibril")
+# Names accepted through 1.7.0 and since removed, with their replacement. They
+# are not valid values; a refusal names the replacement so a caller can migrate.
+REMOVED_SHAPES = {"crystal": "bulk"}
 FORCE_FIELDS = (
     "none",
     "glycam",

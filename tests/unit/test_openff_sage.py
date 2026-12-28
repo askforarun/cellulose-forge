@@ -35,7 +35,6 @@ from cellulose_forge.openff_sage import (
 
 def test_dispersion_policy_is_geometry_specific() -> None:
     assert dispersion_correction_for_shape("bulk") is True
-    assert dispersion_correction_for_shape("crystal") is True
     assert dispersion_correction_for_shape("slab") is False
     assert dispersion_correction_for_shape("fibril") is False
     with pytest.raises(ValueError, match="undefined"):

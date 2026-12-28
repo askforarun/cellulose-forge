@@ -24,14 +24,14 @@ def _setting(text: str, key: str) -> str:
 def test_fitted_force_fields_use_dispersion_correction_only_without_vacuum(
     force_field: str,
 ) -> None:
-    for shape in ("bulk", "crystal", "unit-cell"):
+    for shape in ("bulk", "unit-cell"):
         assert dispersion_correction(force_field, shape) is True
     for shape in ("slab", "fibril"):
         assert dispersion_correction(force_field, shape) is False
 
 
 @pytest.mark.parametrize("force_field", ["charmm36", "amoeba"])
-@pytest.mark.parametrize("shape", ["bulk", "crystal", "unit-cell", "slab", "fibril"])
+@pytest.mark.parametrize("shape", ["bulk", "unit-cell", "slab", "fibril"])
 def test_force_fields_without_lrc_never_use_dispersion_correction(
     force_field: str, shape: str
 ) -> None:

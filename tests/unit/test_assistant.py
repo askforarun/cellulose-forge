@@ -1281,7 +1281,6 @@ def test_code_owned_fields_cover_only_pinned_numeric_lists() -> None:
 @pytest.mark.parametrize(
     ("request_fields", "expected"),
     [
-        ({"shape": "crystal"}, "unit-cell repeats"),
         ({"shape": "bulk"}, "unit-cell repeats"),
         ({"shape": "slab", "chain_boundary": "periodic"}, "Which crystal face"),
         ({"shape": "slab", "face": [1, 1, 0]}, "finite or periodic"),

@@ -124,7 +124,7 @@ and checked on every selected chain before output is written.
 ```json
 {"status": "ok",
  "rows": [{"polymer": "chitin", "force_field": "charmm36",
-           "shapes": ["unit-cell", "bulk", "crystal", "slab"],
+           "shapes": ["unit-cell", "bulk", "slab"],
            "engines": ["gromacs", "openmm", "lammps", "namd"]}],
  "allomorphs": {"chitin": ["alpha", "beta"]}}
 ```

@@ -995,8 +995,7 @@ const updateShapes = () => {
   const polymer = document.getElementById('field-polymer').value;
   const values = [...new Set(capabilityRows
     .filter((row) => row.polymer === polymer)
-    .flatMap((row) => row.shapes || []))]
-    .filter((shape) => shape !== 'crystal');
+    .flatMap((row) => row.shapes || []))];
   setOptions(document.getElementById('field-shape'), values, shapeLabels);
 };
 

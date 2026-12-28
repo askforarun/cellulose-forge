@@ -471,7 +471,6 @@ def _keys(request: dict[str, Any]) -> list[str]:
         (SLAB, []),
         (FIBRIL, []),
         ({"allomorph": "I-beta", "shape": "bulk"}, ["bulk.cells"]),
-        ({"allomorph": "I-beta", "shape": "crystal"}, ["bulk.cells"]),
         (
             {"allomorph": "I-beta", "shape": "slab"},
             ["slab.face", "slab.width", "slab.thickness", "slab.length", "chains.boundary"],

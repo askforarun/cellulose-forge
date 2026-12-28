@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_HOMOGENEOUS_SHAPES = frozenset({"bulk", "crystal", "unit-cell"})
+_HOMOGENEOUS_SHAPES = frozenset({"bulk", "unit-cell"})
 _VACUUM_SHAPES = frozenset({"slab", "fibril"})
 _FORCE_FIELDS = frozenset(
     {"glycam", "charmm36", "charmm-drude", "amoeba", "openff", "opls-aa", "opls-aa-sei"}

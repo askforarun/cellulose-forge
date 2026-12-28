@@ -55,10 +55,8 @@ equivalent command, but they are built from the command line.
 3. Enter the geometry fields shown for the selected shape. A **unit cell** is
    the smallest crystallographic repeat. A **bulk crystal** replicates it by
    `cells` along `a`, `b` and `c` and is periodic in all three directions. A
-   **surface slab** exposes the selected Miller-index `face`. The CLI retains
-   `--shape crystal` as a backward-compatible alias for `--shape bulk`; the GUI
-   shows only the clearer bulk-crystal choice because both invoke the same
-   builder.
+   **surface slab** exposes the selected Miller-index `face`. CelluloseForge
+   uses `bulk` as the single name for replicated periodic crystals.
 4. Optionally select chains or layers for position restraints, choose atom names
    or the default heavy-atom selection, and enter the three force components.
 5. Check the normalized request and CLI preview.
