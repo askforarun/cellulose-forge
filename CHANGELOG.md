@@ -4,6 +4,12 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- The GUI now presents the duplicate `bulk`/`crystal` geometry as one clearly
+  labelled **Bulk crystal (replicated periodic)** choice. The CLI keeps
+  `--shape crystal` as a backward-compatible alias for `--shape bulk`.
+
 ## 1.7.0 - 2026-12-27
 
 ### Added

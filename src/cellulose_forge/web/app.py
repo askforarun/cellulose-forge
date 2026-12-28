@@ -811,6 +811,12 @@ let capabilityRows = [];
 let capabilityAllomorphs = {};
 let requestSchema = {properties: {}};
 let requestFormModel = {shapes: {}};
+const shapeLabels = {
+  'unit-cell': 'Unit cell (smallest crystal repeat)',
+  bulk: 'Bulk crystal (replicated periodic)',
+  slab: 'Surface slab (exposed crystal face)',
+  fibril: 'Fibril (finite cross-section)'
+};
 let reviewedRequest = null;
 let activeBuildId = null;
 let buildPollTimer = null;
@@ -989,8 +995,9 @@ const updateShapes = () => {
   const polymer = document.getElementById('field-polymer').value;
   const values = [...new Set(capabilityRows
     .filter((row) => row.polymer === polymer)
-    .flatMap((row) => row.shapes || []))];
-  setOptions(document.getElementById('field-shape'), values);
+    .flatMap((row) => row.shapes || []))]
+    .filter((shape) => shape !== 'crystal');
+  setOptions(document.getElementById('field-shape'), values, shapeLabels);
 };
 
 const matchingRows = () => {
