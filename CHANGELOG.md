@@ -4,6 +4,8 @@ All notable changes to CelluloseForge are documented in this file.
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-28
+
 ### Removed
 
 - **Breaking:** the shape name `crystal`, a duplicate of `bulk`, is no longer
