@@ -314,7 +314,12 @@ def _validate_value(name: str, specification: Mapping[str, Any], value: Any) -> 
         raise ToolError("refused", f"{name} must be a finite number", code=REQUEST_LIMIT_CODE)
     if "enum" in specification and value not in specification["enum"]:
         choices = ", ".join(str(item) for item in specification["enum"])
-        replacement = schemas.REMOVED_SHAPES.get(value) if name == "shape" else None
+        # The value is untrusted and may be unhashable (a list or an object).
+        replacement = (
+            schemas.REMOVED_SHAPES.get(value)
+            if name == "shape" and isinstance(value, str)
+            else None
+        )
         fix = (
             f'use "{replacement}"; the duplicate shape name "{value}" has been removed'
             if replacement is not None

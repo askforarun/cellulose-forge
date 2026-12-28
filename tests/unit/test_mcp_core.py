@@ -1644,6 +1644,12 @@ def test_the_removed_crystal_shape_is_refused_with_its_replacement(
     with pytest.raises(core.ToolError) as unknown:
         core.validate_build_request({**request, "shape": "sphere"})
     assert unknown.value.fix is None
+    # A malformed value is an ordinary refusal, never an internal error.
+    for malformed in ([], {}, ["crystal"], 3, None, True):
+        with pytest.raises(core.ToolError) as wrong_type:
+            core.validate_build_request({**request, "shape": malformed})
+        assert wrong_type.value.status == "refused"
+        assert wrong_type.value.fix is None
 
     from cellulose_forge.cli import main  # noqa: PLC0415
 
