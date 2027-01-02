@@ -127,7 +127,10 @@ def test_bootstrap_is_single_use_and_establishes_session(tmp_path: Path) -> None
         assert index.status_code == 200
         assert "Secure local session" in index.text
         assert "Skip to workspace" in index.text
-        assert "Create a simulation-ready crystalline carbohydrate structure" in index.text
+        assert "Configure your crystal" in index.text
+        assert "PLEASE CITE" in index.text
+        assert "doi:10.26434/chemrxiv.15011884/v1" in index.text
+        assert "doi:10.5281/zenodo.24011453" in index.text
         assert "checks the combination before generating files" in index.text
         assert "Describe the structure you want in plain language" in index.text
         assert "Guarded by CelluloseForge's schema" in index.text

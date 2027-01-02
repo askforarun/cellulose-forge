@@ -401,8 +401,7 @@ def _page(csrf_token: str) -> str:
       </section>
       <section class="hero" aria-labelledby="page-title">
         <div class="hero-copy">
-          <p class="eyebrow">BUILD A STRUCTURE</p>
-          <h1 id="page-title">Create a simulation-ready crystalline carbohydrate structure.</h1>
+          <h1 id="page-title">Configure your crystal</h1>
           <p class="lede">Choose cellulose, chitin or mannan; select its crystal form
           and geometry; then choose a force field and simulation engine. CelluloseForge
           checks the combination before generating files.</p>
@@ -549,6 +548,17 @@ def _page(csrf_token: str) -> str:
           <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
         </div>
       </section>
+      <footer class="citation-footer" aria-labelledby="citation-heading">
+        <p class="section-kicker">PLEASE CITE</p>
+        <h2 id="citation-heading">CelluloseForge</h2>
+        <p>Sridhar, A. S.; Bajada, M. A. “CelluloseForge: Crystallography-first
+          construction of cellulose systems for molecular simulation.” ChemRxiv (2026).
+          <a href="https://doi.org/10.26434/chemrxiv.15011884/v1" target="_blank"
+            rel="noopener">doi:10.26434/chemrxiv.15011884/v1</a>.</p>
+        <p>Software release 1.8.0:
+          <a href="https://doi.org/10.5281/zenodo.24011453" target="_blank" rel="noopener">
+            doi:10.5281/zenodo.24011453</a>.</p>
+      </footer>
     </main>
   </div>
   <script src="/static/vendor/ngl.js" defer></script>
@@ -792,6 +802,98 @@ td code { color: #9dc8ff; font-size: .66rem; }
   .form-grid, .form-grid-base { grid-template-columns: 1fr; }
   .job-summary { grid-template-columns: 1fr; }
 }
+/* Editorial, light visual treatment with system fonts (no network dependency). */
+:root {
+  color-scheme: light;
+  font-family: Inter, "Avenir Next", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  --ink: #1c2b46;
+  --muted: #58677d;
+  --panel: #ffffff;
+  --panel-2: #fbfaf7;
+  --line: #d9dce2;
+  --accent: #8a6727;
+  --accent-2: #1c2b46;
+  --canvas: #f6f5f1;
+}
+body { background: var(--canvas); color: var(--ink); }
+.topbar { background: rgba(255, 255, 255, .96); }
+.brand-mark { border-color: #cbb98f; color: var(--accent); background: #fbf8ef; }
+.brand strong, h1, h2, .review-empty strong {
+  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -.025em;
+}
+#page-title { font-size: clamp(1.4rem, 2.2vw, 2rem); }
+.session-state { background: #f8f7f3; color: #43516a; }
+.assistant-conversation, .assistant-compose textarea { background: #f8f7f4; }
+.assistant-message { background: #fff; }
+.assistant-message.user { background: #edf1f7; border-color: #d2d9e5; }
+.status-dot { background: #52785e; box-shadow: 0 0 0 4px rgba(82, 120, 94, .12); }
+.workflow { background: #f0efeb; }
+.workflow li { color: #667186; }
+.workflow li:not(:last-child)::after { border-color: #c9cbd0; }
+.workflow li > span { border-color: #c4c8ce; }
+.workflow li.active > span { background: var(--accent-2); color: #fff; border-color: var(--accent-2); }
+.eyebrow, .section-kicker, .rail-label { color: #76591f; }
+h1 span { color: #68758a; }
+.lede, .panel-intro { color: #526177; }
+.hero-illustration, .structure-preview { background: #fff; border-color: #d9dce2; }
+.hero-illustration { box-shadow: 0 18px 42px rgba(28, 43, 70, .10); }
+.preview-toolbar, .structure-preview figcaption { color: #536178; border-color: #e3e4e6; }
+.preview-toolbar span:last-child { color: #6a7588; }
+.viewer-wrap { background: radial-gradient(circle at 50% 45%, #f2f0ea 0, #fff 72%); }
+.empty-preview { color: #58677d; background-image:
+  linear-gradient(rgba(138,103,39,.06) 1px, transparent 1px),
+  linear-gradient(90deg, rgba(138,103,39,.06) 1px, transparent 1px); }
+.empty-preview strong { color: var(--accent-2); }
+.viewer-actions a, .text-action { color: #344e75; }
+.metrics, .panel, .capability-card { background: #fff; }
+.metrics strong { color: var(--accent); }
+.metrics span, .section-kicker { color: #5a6679; }
+.panel { box-shadow: 0 18px 45px rgba(28, 43, 70, .06); }
+.core-source, .review-badge { color: #4c5b72; border-color: #cbd0d7; }
+.review-badge.ok { color: #245c3c; border-color: #9ab9a2; background: #edf6ef; }
+.review-badge.incomplete { color: #74530d; border-color: #d9c48d; background: #fbf5e5; }
+.review-badge.refused { color: #8a2733; border-color: #d9a2a7; background: #fbefef; }
+.form-grid label, .engine-fieldset legend, .check-option, .advanced-fields summary { color: #34435b; }
+.form-grid input, .form-grid select, .form-grid textarea, .form-grid-base select,
+.filter select { color: #1c2b46; background: #fff; border-color: #bfc6d0; }
+.form-grid input:focus, .form-grid select:focus, .form-grid textarea:focus,
+.form-grid-base select:focus, .filter select:focus {
+  outline: 3px solid rgba(138, 103, 39, .18); border-color: var(--accent);
+}
+.field-help, .filter { color: #56647a; }
+.check-option { background: #fbfaf7; border-color: #d4d7dc; }
+.check-option input { accent-color: var(--accent-2); }
+.primary-action { border-color: var(--accent-2); color: #fff; background: var(--accent-2); }
+.primary-action:hover:not(:disabled) { background: #293d5f; }
+.secondary-action { border-color: #aeb7c4; color: #243550; background: #fff; }
+.danger-action { border-color: #d7a1a6; color: #812a35; background: #fbefef; }
+.review-empty, .review-list, .normalized-grid dd, .job-summary dd, td,
+.capability-card dd, .result-status { color: #34435b; }
+.review-empty strong, .capability-card h3 { color: #1c2b46; }
+.review-message { border-color: #7186a4; background: #f1f4f8; color: #34435b; }
+.review-message.error, .error { color: #8a2733; }
+.review-panel h3, .result-grid h3, .results-panel details summary { color: #45536a; }
+.normalized-grid { border-color: #d9dce2; }
+.normalized-grid dt, th { color: #48566d; background: #f3f2ee; }
+.normalized-grid dd, th, td { border-color: #e2e3e5; }
+.review-panel pre, .job-log, .json-result { color: #243550; background: #f5f6f8; border-color: #d7dce3; }
+.placeholder-list dt { color: #344e75; }
+.placeholder-list dd { color: #536178; }
+.build-confirmation { border-color: #9ab9a2; background: #eff6f0; }
+.build-confirmation h3 { color: #245c3c; }
+.build-confirmation p { color: #405d49; }
+.job-summary div { border-color: #d9dce2; background: #fbfaf7; }
+.job-summary dt, .capability-card dt { color: #59677d; }
+.table-wrap { border-color: #d9dce2; }
+.polymer-tag { color: #344e75; background: #edf1f7; }
+.skeleton { background: #e7e6e1; }
+.citation-footer { margin: 2.5rem 0 0; padding: 1.5rem 0 0; border-top: 1px solid var(--line); }
+.citation-footer h2 { font-size: 1.3rem; }
+.citation-footer p:not(.section-kicker) { max-width: 760px; color: #4c5b72; font-size: .82rem; line-height: 1.55; }
+.citation-footer a { color: #344e75; }
 """
 
 _JS = r"""
